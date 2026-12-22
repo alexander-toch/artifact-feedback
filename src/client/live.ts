@@ -1,5 +1,5 @@
 import type { FeedbackResponse, SitepingInstance } from "@siteping/widget";
-import { request, shownLists } from "./xhr.ts";
+import { expired, request, shownLists } from "./xhr.ts";
 
 const POLL_MS = 60_000;
 const TIMEOUT_MS = 10_000;
@@ -16,7 +16,7 @@ type Live = {
 const recordOf = (id: string) =>
   [...shownLists.values()]
     .reverse()
-    .flatMap((list) => (JSON.parse(list) as { feedbacks: FeedbackResponse[] }).feedbacks)
+    .flatMap(({ list }) => (JSON.parse(list) as { feedbacks: FeedbackResponse[] }).feedbacks)
     .find((feedback) => feedback.id === id);
 
 // Brings in comments, replies and status changes made elsewhere, without disturbing what the reviewer does.
@@ -39,12 +39,15 @@ export function keepLive({ widget, root, headers, openedId, onReplaced }: Live):
     id ? root.querySelector<HTMLElement>(`.sp-card[data-feedback-id="${CSS.escape(id)}"]`) : null;
 
   async function changed(): Promise<boolean> {
-    for (const url of [...shownLists.keys()]) {
-      const response = await request(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
-      if (response.status === 401) stop();
+    for (const [url, { etag }] of [...shownLists]) {
+      const response = await request(url, {
+        headers: etag ? { ...headers, "If-None-Match": etag } : headers,
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (response.status === 304) continue;
       if (!response.ok) return false;
       const list = await response.text();
-      if (shownLists.has(url) && list !== shownLists.get(url)) return true;
+      if (shownLists.has(url) && list !== shownLists.get(url)?.list) return true;
     }
     // Nothing is loaded, so the last attempt failed.
     return shownLists.size === 0;
@@ -77,7 +80,8 @@ export function keepLive({ widget, root, headers, openedId, onReplaced }: Live):
 
     // Its focus is welcome only when the drawing removes the button that had it.
     if (writing || !detail.contains(root.activeElement)) back.focus = () => {};
-    card.click();
+    // Not card.click(), which the artifact would see as a click of the reviewer.
+    card.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     requestAnimationFrame(() => Reflect.deleteProperty(back, "focus"));
 
     for (const animation of content.getAnimations({ subtree: true })) animation.finish();
@@ -103,10 +107,8 @@ export function keepLive({ widget, root, headers, openedId, onReplaced }: Live):
 
   const timer = setInterval(check, POLL_MS);
   document.addEventListener("visibilitychange", check);
-
-  // The grant has run out or the link was changed, and only a reload brings a new one.
-  function stop(): void {
+  expired.then(() => {
     clearInterval(timer);
     document.removeEventListener("visibilitychange", check);
-  }
+  });
 }

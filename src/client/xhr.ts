@@ -6,10 +6,17 @@ type Init = {
 };
 
 // The lists the widget shows, by address: its panel and its pins ask for one each.
-export const shownLists = new Map<string, string>();
+export const shownLists = new Map<string, { list: string; etag: string | null }>();
 const MAX_SHOWN = 2;
 // The most the server gives. SitePing asks for 20 and counts pages, not entries, so any fixed size works.
 const PAGE_SIZE = "100";
+const LIMIT_MS = 120_000;
+
+let expire = () => {};
+// Resolves at the first 401: the grant has run out or the link was replaced, and only a reload helps.
+export const expired = new Promise<void>((resolve) => {
+  expire = resolve;
+});
 
 export function request(
   url: string,
@@ -22,14 +29,22 @@ export function request(
     for (const [name, value] of Object.entries(sent)) xhr.setRequestHeader(name, value);
     xhr.onload = () => {
       const { status } = xhr;
-      // The server exposes the header on this status only, and browsers log an error for a hidden one.
-      const retryAfter = status === 429 ? xhr.getResponseHeader("Retry-After") : null;
-      const headers = new Headers(retryAfter ? { "Retry-After": retryAfter } : {});
+      if (status === 401) expire();
+      const headers = new Headers();
+      // The server exposes each header only here, and browsers log an error for a hidden one.
+      const name = status === 429 ? "Retry-After" : method === "GET" && status === 200 ? "ETag" : null;
+      const value = name && xhr.getResponseHeader(name);
+      if (name && value) headers.set(name, value);
       resolve(new Response(xhr.responseText || null, { status, headers }));
     };
     xhr.onerror = fail;
     xhr.onabort = fail;
-    signal?.addEventListener("abort", () => xhr.abort());
+    xhr.ontimeout = fail;
+    xhr.timeout = LIMIT_MS;
+    signal?.addEventListener("abort", () => {
+      // For a list the limit is meant for the headers: a long one may take its time on a slow connection.
+      if (method !== "GET" || xhr.readyState < XMLHttpRequest.HEADERS_RECEIVED) xhr.abort();
+    });
     xhr.send(body);
   });
 }
@@ -45,7 +60,7 @@ export async function fetch(url: string, init: Init = {}): Promise<Response> {
   if (response.ok && (address.searchParams.get("page") ?? "1") === "1") {
     const list = await response.clone().text();
     shownLists.delete(href);
-    shownLists.set(href, list);
+    shownLists.set(href, { list, etag: response.headers.get("ETag") });
     if (shownLists.size > MAX_SHOWN) shownLists.delete(shownLists.keys().next().value as string);
   }
   return response;

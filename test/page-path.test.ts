@@ -13,11 +13,18 @@ test.each([
   ["/c/GRANT/index.html", "#/checkout", "/index.html#/checkout"],
   ["/c/GRANT/index.html", "#/checkout?step=2", "/index.html#/checkout"],
   ["/c/GRANT/", "#/", "/index.html#/"],
-  ["/pushed/by/the/artifact", "", "/pushed/by/the/artifact"],
-])("%s%s → %s", (pathname, hash, path) => expect(pagePath(pathname, hash)).toBe(path));
+  // What a router in the artifact makes of the address.
+  ["/dashboard", "", "/dashboard"],
+  ["/", "", "/index.html"],
+  ["/c/GRANT", "", "/index.html"],
+  ["/c/GRANT//team.html", "", "/team.html"],
+  ["/app/c/GRANT/", "", "/app/index.html"],
+  ["/c/GRANT/", "#/c/GRANT/index.html", "/index.html#/index.html"],
+  ["/c/GRANT/", "#/login/%2Fc%2FGRANT%2F", "/index.html#/login/%2Fc%2F%2F"],
+])("%s%s → %s", (pathname, hash, path) => expect(pagePath(pathname, hash, "GRANT")).toBe(path));
 
 test("a route that carries data is cut to the length the API takes", () => {
-  expect(pagePath("/c/GRANT/", `#/${"x".repeat(900)}`)).toHaveLength(MAX_URL);
+  expect(pagePath("/c/GRANT/", `#/${"x".repeat(900)}`, "GRANT")).toHaveLength(MAX_URL);
 });
 
 test("the grant and its artifact are read from the address", () => {

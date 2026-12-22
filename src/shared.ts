@@ -12,7 +12,7 @@ export const DEFAULT_COLOR = "#2563eb";
 
 // The only window message. It brings a MessagePort, which carries everything below.
 export type FrameHello = { type: "af:ready"; grant: string };
-export type FrameToPage = { type: "af:need-name" };
+export type FrameToPage = { type: "af:need-name" } | { type: "af:expired" };
 export type PageToFrame =
   | { type: "af:init"; name: string | null; locale: Locale; color: string | null; write: boolean }
   | { type: "af:name"; name: string }

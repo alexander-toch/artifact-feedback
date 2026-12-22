@@ -53,7 +53,16 @@ function askName(forFrame: boolean) {
   nameInput.select();
 }
 
+function showExpired() {
+  clearInterval(polling);
+  update.textContent = update.dataset.expired ?? "";
+  load.textContent = load.dataset.reload ?? "";
+  load.onclick = () => location.reload();
+  load.hidden = false;
+}
+
 function receive({ data }: MessageEvent<FrameToPage | null>) {
+  if (data?.type === "af:expired") showExpired();
   if (data?.type !== "af:need-name") return;
   if (name) send({ type: "af:name", name });
   // Otherwise an artifact that asks again at once could keep the dialog open for good.
@@ -131,7 +140,7 @@ if (versions) {
   addEventListener("pageshow", reset);
 }
 
-load.addEventListener("click", () => location.assign(page.url));
+load.onclick = () => location.assign(page.url);
 
 const polling = setInterval(async () => {
   if (document.hidden) return;
@@ -140,7 +149,7 @@ const polling = setInterval(async () => {
     if (res.status === 401 || res.status === 404) return clearInterval(polling);
     if (!res.ok) return;
     const { version }: { version: number } = await res.json();
-    if (version <= page.latest) return;
+    if (version <= page.latest || update.textContent) return;
     clearInterval(polling);
     update.textContent = update.dataset.text ?? "";
     load.hidden = false;

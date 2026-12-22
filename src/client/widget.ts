@@ -8,9 +8,11 @@ import {
   type PageToFrame,
   PLACEHOLDER_EMAIL,
 } from "../shared.ts";
+import { withoutLibraryName } from "./labels.ts";
 import { keepLive } from "./live.ts";
 import { namePrompt } from "./name-prompt.ts";
 import { pagePath, readGrant } from "./page-path.ts";
+import { expired } from "./xhr.ts";
 
 type Init = Extract<PageToFrame, { type: "af:init" }>;
 
@@ -44,17 +46,24 @@ function shield(): void {
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
 }
 
-function removeUnavailable(root: ShadowRoot, write: boolean): void {
+function tidy(root: ShadowRoot, write: boolean): void {
   const controls = (write ? NEVER_WORKS : [...NEVER_WORKS, ...NEEDS_WRITE]).join();
   const shortcuts = write ? ["D"] : ["D", "R", "X"];
-  const remove = () => {
+  const run = () => {
     for (const control of root.querySelectorAll(controls)) control.remove();
     for (const key of root.querySelectorAll(".sp-kbd")) {
       if (shortcuts.includes(key.textContent)) key.closest(".sp-shortcuts-row")?.remove();
     }
+    for (const named of root.querySelectorAll('[aria-label*="Siteping"]')) {
+      named.ariaLabel = withoutLibraryName(named.ariaLabel ?? "");
+    }
   };
-  remove();
-  new MutationObserver(remove).observe(root, { childList: true, subtree: true });
+  run();
+  new MutationObserver(run).observe(root, {
+    childList: true,
+    subtree: true,
+    attributeFilter: ["aria-label"],
+  });
 }
 
 // Longer than SitePing waits before it looks again for the place of a pin it did not find.
@@ -80,8 +89,11 @@ function followArtifact(parts: Element[], host: Element): void {
   }).observe(document, { childList: true, subtree: true });
 }
 
-function start({ name, locale, color, write }: Init, port: MessagePort): void {
-  const { grant, artifactId } = readGrant(location.pathname);
+function start(
+  { name, locale, color, write }: Init,
+  port: MessagePort,
+  { grant, artifactId }: ReturnType<typeof readGrant>,
+): void {
   const headers = { [GRANT_HEADER]: grant };
   const prompt = namePrompt(name, () => port.postMessage({ type: "af:need-name" } satisfies FrameToPage));
   let openedId: string | undefined;
@@ -117,7 +129,7 @@ function start({ name, locale, color, write }: Init, port: MessagePort): void {
       locale,
       accentColor: color ?? DEFAULT_COLOR,
       readOnly: !write,
-      getPageScope: () => ({ url: pagePath(location.pathname, location.hash), urlPattern: null }),
+      getPageScope: () => ({ url: pagePath(location.pathname, location.hash, grant), urlPattern: null }),
       get identity() {
         return { name: prompt.author, email: PLACEHOLDER_EMAIL };
       },
@@ -144,22 +156,26 @@ function start({ name, locale, color, write }: Init, port: MessagePort): void {
   if (!host || !root) throw new Error("The comment widget did not start");
   // A move inside the panel does not leave its shadow root.
   root.addEventListener("focusin", (event) => onFocus(event, host), true);
-  removeUnavailable(root, write);
+  tidy(root, write);
   followArtifact(parts, host);
   keepLive({ widget, root, headers, openedId: () => openedId, onReplaced: prompt.replaced });
+  expired.then(() => port.postMessage({ type: "af:expired" } satisfies FrameToPage));
 }
 
 function connect(page: Window): void {
+  // A router in the artifact may have replaced the address already, but not the record of the page load.
+  const loaded = performance?.getEntriesByType?.("navigation")?.[0]?.name ?? location.href;
+  const access = readGrant(new URL(loaded).pathname);
   const { port1, port2 } = new MessageChannel();
   port1.onmessage = ({ data }: MessageEvent<PageToFrame>) => {
     if (data.type !== "af:init") return;
     try {
-      start(data, port1);
+      start(data, port1, access);
     } catch (error) {
       warn(error);
     }
   };
-  const hello: FrameHello = { type: "af:ready", grant: readGrant(location.pathname).grant };
+  const hello: FrameHello = { type: "af:ready", grant: access.grant };
   page.postMessage(hello, location.origin, [port2]);
 }
 

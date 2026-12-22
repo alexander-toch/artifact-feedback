@@ -269,6 +269,13 @@ test("unlock refuses bodies over 4 KB, and unknown slugs before reading them", a
   expect((await app.request("/a/unknown")).status).toBe(404);
 });
 
+test("the page carries the notice for an expired link in the reviewer's language", async () => {
+  const { get } = await setup();
+  const page = await (await get("", { "Accept-Language": "de" })).text();
+  expect(page).toContain('data-expired="Diese Seite ist abgelaufen.');
+  expect(page).toContain('data-reload="Neu laden"');
+});
+
 test("GET latest returns { version } and needs the session", async () => {
   const { app, get } = await setup({ REVIEW_PASSWORD: PASSWORD });
   const refused = await get("/latest");
@@ -354,6 +361,8 @@ test("the widget is one file with every language, names its licenses and no sour
     expect(script).toContain(`"popup.submit":"${send}"`);
   }
   expect(script).not.toMatch(/sourceMappingURL|\bimport\(/);
+  // An artifact can bring its own, and SitePing would trust it with comments that could not be sent.
+  expect(script).not.toMatch(/\blocalStorage\.|\bnavigator\.locks\b/);
   expect(script).toContain("/widget.js.LEGAL.txt");
   const licenses = await (await app.request("/widget.js.LEGAL.txt")).text();
   expect(licenses).toContain("Copyright (c) 2025 NeosiaNexus");

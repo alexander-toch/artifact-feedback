@@ -147,8 +147,8 @@ ${versions.toReversed().map(option)}
 <button id="name" class="quiet" type="button" data-label="${texts.changeName}" hidden></button>
 <div class="notes">
 ${version < latest ? html`<p class="note">${texts.readOnly}</p>` : ""}
-<p id="update" role="status" data-text="${texts.newVersion}"></p>
-<button id="load" class="primary" type="button" hidden>${texts.load}</button>
+<p id="update" role="status" data-text="${texts.newVersion}" data-expired="${texts.expired}"></p>
+<button id="load" class="primary" type="button" data-reload="${texts.reload}" hidden>${texts.load}</button>
 </div>
 </header>
 <dialog id="name-dialog" aria-labelledby="name-label" aria-describedby="name-hint">

@@ -1,11 +1,10 @@
 import { MAX_URL } from "../shared.ts";
 
-const PREFIX = /^\/c\/[^/]+(?=\/)/;
-
-// Where a comment belongs: the same in every version, and without the grant.
-export function pagePath(pathname: string, hash: string): string {
-  const path = pathname.replace(PREFIX, "").replace(/\/$/, "/index.html");
-  const route = hash.startsWith("#/") ? hash.split("?")[0] : "";
+// Where a comment belongs: the same in every version, and without the grant, wherever a router has put it.
+export function pagePath(pathname: string, hash: string, grant: string): string {
+  const clean = (part: string) => part.replaceAll(`/c/${grant}`, "").replaceAll(grant, "");
+  const path = clean(pathname).replace(/^\/*/, "/").replace(/\/$/, "/index.html");
+  const route = hash.startsWith("#/") ? clean(hash.split("?")[0]) : "";
   return (path + route).slice(0, MAX_URL);
 }
 

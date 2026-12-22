@@ -31,8 +31,8 @@ await Promise.all([
     ...browsers,
     alias: { "html2canvas-pro": "./scripts/empty.js" },
     inject: ["src/client/xhr.ts"],
-    // It exists in a sandboxed page, but every call fails.
-    define: { "navigator.locks": "undefined" },
+    // Both only fail in a sandboxed page, unless the artifact brings a storage that forgets everything.
+    define: { "navigator.locks": "undefined", localStorage: "undefined" },
     banner: { js: "/*! Licenses: /widget.js.LEGAL.txt */" },
   }),
 ]);
