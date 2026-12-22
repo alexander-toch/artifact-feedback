@@ -2,12 +2,11 @@ import { html } from "hono/html";
 import type { Config } from "./config.ts";
 import { SANDBOX } from "./content.ts";
 import { t } from "./i18n.ts";
-import { type Locale, MAX_NAME, type PageData } from "./shared.ts";
+import { DEFAULT_COLOR, type Locale, MAX_NAME, type PageData } from "./shared.ts";
 
 type Html = ReturnType<typeof html>;
 type Frame = { brand: Config["brand"]; locale: Locale; nonce: string };
 
-const DEFAULT_COLOR = "#2563eb";
 const LOGO_URL = "/brand/logo";
 const AA = 4.5;
 const SURFACE = { light: "#f6f6f6", dark: "#1e1e1e" };

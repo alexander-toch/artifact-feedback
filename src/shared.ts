@@ -6,6 +6,9 @@ export const GRANT_HEADER = "X-Artifact-Grant";
 export const MAX_NAME = 80;
 // Characters of a comment or reply, counted as the maxlength of a text field counts them.
 export const MAX_COMMENT = 2000;
+// Characters of the page a comment belongs to.
+export const MAX_URL = 500;
+export const DEFAULT_COLOR = "#2563eb";
 
 // The only window message. It brings a MessagePort, which carries everything below.
 export type FrameHello = { type: "af:ready"; grant: string };

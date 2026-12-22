@@ -1,0 +1,35 @@
+import { expect, test } from "vitest";
+import { pagePath, readGrant } from "../src/client/page-path.ts";
+import { MAX_URL } from "../src/shared.ts";
+import { signGrant } from "../src/tokens.ts";
+
+test.each([
+  ["/c/GRANT/", "", "/index.html"],
+  ["/c/GRANT/index.html", "", "/index.html"],
+  ["/c/GRANT/sub/", "", "/sub/index.html"],
+  ["/c/GRANT/a/c/x.html", "", "/a/c/x.html"],
+  ["/c/GRANT/%C3%BCber%20uns.html", "", "/%C3%BCber%20uns.html"],
+  ["/c/GRANT/index.html", "#pricing", "/index.html"],
+  ["/c/GRANT/index.html", "#/checkout", "/index.html#/checkout"],
+  ["/c/GRANT/index.html", "#/checkout?step=2", "/index.html#/checkout"],
+  ["/c/GRANT/", "#/", "/index.html#/"],
+  ["/pushed/by/the/artifact", "", "/pushed/by/the/artifact"],
+])("%s%s → %s", (pathname, hash, path) => expect(pagePath(pathname, hash)).toBe(path));
+
+test("a route that carries data is cut to the length the API takes", () => {
+  expect(pagePath("/c/GRANT/", `#/${"x".repeat(900)}`)).toHaveLength(MAX_URL);
+});
+
+test("the grant and its artifact are read from the address", () => {
+  const grant = signGrant("s".repeat(32), {
+    artifactId: "cm4abc",
+    slug: "häuser-🏠",
+    version: 2,
+    write: true,
+  });
+  expect(readGrant(`/c/${grant}/sub/page.html`)).toEqual({ grant, artifactId: "cm4abc" });
+});
+
+test.each(["/", "/c/", "/c/nonsense/index.html"])("%s has no readable grant", (pathname) =>
+  expect(() => readGrant(pathname)).toThrow(),
+);

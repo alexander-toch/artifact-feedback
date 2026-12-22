@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { PrismaStore } from "@siteping/adapter-prisma";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { createApp } from "../src/app.ts";
@@ -291,6 +292,8 @@ test("without a password there is no form", async () => {
 test.each([
   ["/review.js", "text/javascript; charset=utf-8"],
   ["/review.css", "text/css; charset=utf-8"],
+  ["/widget.js", "text/javascript; charset=utf-8"],
+  ["/widget.js.LEGAL.txt", "text/plain; charset=utf-8"],
 ])("%s is served with an ETag and revalidated", async (path, type) => {
   const { app } = await setup();
   const res = await app.request(path);
@@ -300,6 +303,20 @@ test.each([
   expect((await res.text()).length).toBeGreaterThan(100);
   const etag = res.headers.get("etag") ?? "";
   expect((await app.request(path, { headers: { "If-None-Match": etag } })).status).toBe(304);
+});
+
+test("the widget is one file with every language, names its licenses and no source map", async () => {
+  const { app } = await setup();
+  const script = await (await app.request("/widget.js")).text();
+  for (const send of ["Send", "Envoyer", "Senden", "Enviar", "Invia", "Отправить", "送信", "보내기"]) {
+    expect(script).toContain(`"popup.submit":"${send}"`);
+  }
+  expect(script).not.toMatch(/sourceMappingURL|\bimport\(/);
+  expect(script).toContain("/widget.js.LEGAL.txt");
+  const licenses = await (await app.request("/widget.js.LEGAL.txt")).text();
+  expect(licenses).toContain("Copyright (c) 2025 NeosiaNexus");
+  expect(licenses).toContain("Copyright (c) 2018 Anton Medvedev");
+  expect(gzipSync(script).length).toBeLessThan(110 * 1024);
 });
 
 test.each(["#2563eb", "#ffffff", "#000000", "#ffe600", "#777777", "#ff0000", "#1a1a40"])(

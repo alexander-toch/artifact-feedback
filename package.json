@@ -31,6 +31,7 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
     "@siteping/adapter-kit": "0.2.1",
+    "@siteping/widget": "0.12.7",
     "@types/node": "^22.20.8",
     "esbuild": "^0.28.2",
     "typescript": "^7.1.2",

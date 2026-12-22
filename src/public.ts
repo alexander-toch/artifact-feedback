@@ -7,6 +7,8 @@ import type { AppDeps } from "./app.ts";
 const FILES = {
   "review.js": "text/javascript; charset=utf-8",
   "review.css": "text/css; charset=utf-8",
+  "widget.js": "text/javascript; charset=utf-8",
+  "widget.js.LEGAL.txt": "text/plain; charset=utf-8",
 };
 
 export function publicRoutes({ config }: Pick<AppDeps, "config">): Hono {

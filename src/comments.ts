@@ -8,7 +8,7 @@ import { failWhenIdle } from "./api.ts";
 import type { AppDeps } from "./app.ts";
 import { exclusive } from "./exclusive.ts";
 import { Limiter } from "./limiter.ts";
-import { cleanName, GRANT_HEADER, MAX_COMMENT, PLACEHOLDER_EMAIL } from "./shared.ts";
+import { cleanName, GRANT_HEADER, MAX_COMMENT, MAX_URL, PLACEHOLDER_EMAIL } from "./shared.ts";
 import { type Grant, verifyGrant } from "./tokens.ts";
 import { UploadError } from "./upload.ts";
 
@@ -18,7 +18,6 @@ export const MAX_COMMENTS_PER_ARTIFACT = 1000;
 const MAX_LISTS_PER_ARTIFACT = 4;
 const MAX_LISTS = 8;
 const MAX_BODY_BYTES = 64 * 1024;
-const MAX_URL = 500;
 // A path, not another host: no second slash or backslash, nothing a browser would drop before reading it.
 const PAGE_PATH = /^\/(?![/\\])\P{Cc}*$/u;
 // SitePing's own pattern.
