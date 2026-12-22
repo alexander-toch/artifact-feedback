@@ -1,0 +1,27 @@
+export const LOCALES = ["en", "fr", "de", "es", "it", "pt", "ru", "ja", "ko"] as const;
+export type Locale = (typeof LOCALES)[number];
+
+export const PLACEHOLDER_EMAIL = "reviewer@artifact-feedback.invalid";
+export const GRANT_HEADER = "X-Artifact-Grant";
+export const MAX_NAME = 80;
+
+export type FrameToPage = { type: "af:ready" } | { type: "af:need-name" };
+export type PageToFrame =
+  | { type: "af:init"; name: string | null; locale: Locale; color: string | null; write: boolean }
+  | { type: "af:name"; name: string };
+
+export type PageData = {
+  url: string;
+  version: number;
+  latest: number;
+  locale: Locale;
+  color: string | null;
+  write: boolean;
+};
+
+// Empty when nothing usable is left.
+export const cleanName = (name: string) =>
+  Array.from(name.replace(/\p{Cc}/gu, "").trim())
+    .slice(0, MAX_NAME)
+    .join("")
+    .trim();

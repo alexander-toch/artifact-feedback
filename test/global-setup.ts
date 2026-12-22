@@ -11,6 +11,7 @@ declare module "vitest" {
 }
 
 export default function setup(project: TestProject) {
+  execFileSync("node", ["scripts/build.mjs"], { stdio: ["ignore", "ignore", "inherit"] });
   const templateDir = mkdtempSync(join(tmpdir(), "af-test-"));
   execFileSync("npx", ["prisma", "migrate", "deploy", "--schema", "prisma/sqlite/schema.prisma"], {
     env: {
