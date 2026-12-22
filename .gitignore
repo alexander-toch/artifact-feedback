@@ -1,0 +1,10 @@
+node_modules/
+/dist/
+/data/
+.env
+.env.*
+!.env.example
+generated/
+test-results/
+playwright-report/
+blob-report/
