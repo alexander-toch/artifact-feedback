@@ -1,4 +1,3 @@
-import type { Page } from "@playwright/test";
 import {
   artifact,
   artifactRoot,
@@ -16,6 +15,7 @@ import {
   openThread,
   pins,
   publish,
+  region,
   reply,
   send,
   test,
@@ -24,7 +24,6 @@ import {
 } from "./helpers.ts";
 import { html, section, site } from "./pages.ts";
 
-const region = (page: Page, name: string) => artifact(page).getByRole("region", { name });
 const button = `<button onclick="this.textContent = 'Clicked'">Artifact button</button><output></output>`;
 
 const breaking = {

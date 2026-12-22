@@ -1,7 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import {
-  artifact,
   BRANDED,
   comment,
   expect,
@@ -14,6 +13,7 @@ import {
   openPanel,
   openThread,
   publish,
+  region,
   test,
   unlock,
 } from "./helpers.ts";
@@ -72,13 +72,13 @@ test("axe violations of the comment widget are reported, not failed on", async (
   };
   const { url } = await publish(html("Text", section("Text")));
   await open(page, url, { name: "Dana" });
-  await comment(page, artifact(page).getByRole("region", { name: "Text" }), "One");
+  await comment(page, region(page, "Text"), "One");
   await openPanel(page);
   await report("comment list");
   await openThread(page, "One");
   await report("thread");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
-  await mark(page, artifact(page).getByRole("region", { name: "Text" }));
+  await mark(page, region(page, "Text"));
   await report("form");
 });

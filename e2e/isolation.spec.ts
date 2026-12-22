@@ -14,6 +14,7 @@ import {
   PASSWORD,
   PLAIN,
   publish,
+  region,
   settle,
   test,
   unlock,
@@ -172,7 +173,7 @@ test.describe("a foreign page inside the frame", () => {
     expect(await answersIn(page)).toEqual([]);
 
     await page.evaluate(() => history.back());
-    await comment(page, artifact(page).getByRole("region", { name: "Study" }), "Back again");
+    await comment(page, region(page, "Study"), "Back again");
     expect(await feedback(slug)).toMatchObject([{ author: "Changed" }]);
   });
 

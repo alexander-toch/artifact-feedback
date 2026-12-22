@@ -1,4 +1,3 @@
-import type { Page } from "@playwright/test";
 import {
   artifact,
   cards,
@@ -6,17 +5,18 @@ import {
   copyComment,
   expect,
   LIST,
+  launcher,
   nextPoll,
   open,
   openPanel,
   panel,
   pins,
   publish,
+  region,
   test,
 } from "./helpers.ts";
 import { site } from "./pages.ts";
 
-const region = (page: Page, name: string) => artifact(page).getByRole("region", { name });
 const numbered = (count: number) => Array.from({ length: count }, (_, i) => i + 1);
 const numbersOf = (labels: (string | null)[]) =>
   labels.map((label) => Number(/#(\d+)/.exec(label ?? "")?.[1]));
@@ -68,9 +68,7 @@ for (const count of [100, 101, 230]) {
 test("a page without comments says so", async ({ page }) => {
   const { url } = await publish(site(1));
   await open(page, url);
-  await expect(artifact(page).getByRole("button", { name: /^Feedback menu/ })).toHaveAccessibleName(
-    "Feedback menu",
-  );
+  await expect(launcher(page)).toHaveAccessibleName("Feedback menu");
   await openPanel(page);
   await expect(panel(page)).toContainText("No feedback yet");
   await expect(pins(page)).toHaveCount(0);

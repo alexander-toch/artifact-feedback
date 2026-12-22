@@ -25,6 +25,7 @@ import {
   pins,
   press,
   publish,
+  region,
   replies,
   replyText,
   setStatus,
@@ -35,8 +36,6 @@ import {
   widget,
 } from "./helpers.ts";
 import { html, section, site } from "./pages.ts";
-
-const region = (page: Page, name: string) => artifact(page).getByRole("region", { name });
 
 // A page with a clock and one comment, "One".
 async function withComment(page: Page, content: Parameters<typeof publish>[0] = site(1)) {

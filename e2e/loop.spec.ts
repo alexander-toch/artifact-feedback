@@ -1,5 +1,6 @@
 import {
   artifact,
+  artifactRoot,
   comment,
   expect,
   expectPinOn,
@@ -8,6 +9,7 @@ import {
   formText,
   giveName,
   LATEST,
+  launcher,
   mark,
   nameDialog,
   nextPoll,
@@ -16,11 +18,13 @@ import {
   openThread,
   pins,
   publish,
+  region,
   replies,
   reply,
   SITEPING,
   send,
   setStatus,
+  settle,
   teamReply,
   test,
   thread,
@@ -30,7 +34,7 @@ import { html, section, site } from "./pages.ts";
 
 test("publish, comment, fix, carried over, reply, resolve", async ({ page }) => {
   const { slug, url } = await publish(site(1));
-  const team = artifact(page).getByRole("region", { name: "Team" });
+  const team = region(page, "Team");
 
   await open(page, url);
   await expect(nameDialog(page)).toBeHidden();
@@ -83,11 +87,11 @@ test("publish, comment, fix, carried over, reply, resolve", async ({ page }) => 
 test("the name and pins keep working on a second page of the same artifact", async ({ page }) => {
   const { slug, url } = await publish(site(1));
   await open(page, url, { name: "Dana" });
-  await comment(page, artifact(page).getByRole("region", { name: "Start" }), "On the first page");
+  await comment(page, region(page, "Start"), "On the first page");
   await expect(pins(page)).toHaveCount(1);
 
   await artifact(page).getByRole("link", { name: "Dates" }).click();
-  const schedule = artifact(page).getByRole("region", { name: "Schedule" });
+  const schedule = region(page, "Schedule");
   await comment(page, schedule, "Which January?");
   await expect(pins(page)).toHaveAccessibleName(/Which January\?$/);
   expect(await feedback(slug)).toMatchObject([
@@ -111,11 +115,11 @@ test("comments on #/a do not show on #/b", async ({ page }) => {
 
   await open(page, url, { name: "Dana" });
   await link("Basket").click();
-  await comment(page, artifact(page).getByRole("region", { name: "Basket" }), "On a");
+  await comment(page, region(page, "Basket"), "On a");
   await expect(pins(page)).toHaveAccessibleName(/On a$/);
   await link("Checkout").click();
   await expect(pins(page)).toHaveCount(0);
-  await comment(page, artifact(page).getByRole("region", { name: "Checkout" }), "On b");
+  await comment(page, region(page, "Checkout"), "On b");
   await expect(pins(page)).toHaveAccessibleName(/On b$/);
   await link("Basket").click();
   await expect(pins(page)).toHaveAccessibleName(/On a$/);
@@ -127,31 +131,24 @@ for (const [how, write] of [
   ["writes its whole body anew", "document.body.innerHTML = content"],
 ]) {
   test(`pins attach when the artifact renders with JavaScript after load and ${how}`, async ({ page }) => {
-    const content = JSON.stringify(section("Late"));
-    const { slug, url } = await publish(
-      html(
-        "Late",
-        "Loading",
-        `<script>setTimeout(() => { const content = ${content}; ${write} }, 5000)</script>`,
-      ),
-    );
-    const late = artifact(page).getByRole("region", { name: "Late" });
+    const code = `const content = ${JSON.stringify(section("Late"))}; const render = () => { ${write} }`;
+    const { slug, url } = await publish(html("Late", "Loading", `<script>${code}</script>`));
+    const render = () => artifactRoot(page).evaluate("render()");
 
     await page.clock.install();
     await open(page, url, { name: "Dana" });
-    await page.clock.runFor(5000);
-    await comment(page, late, "Late one");
+    await render();
+    await comment(page, region(page, "Late"), "Late one");
     expect(await feedback(slug)).toHaveLength(1);
 
     await page.reload();
-    await expect(widget(page)).toBeAttached();
-    await page.clock.runFor(4000);
+    // SitePing has the comment, but has looked for its place in vain. It would not look again by itself.
+    await expect(launcher(page)).toHaveAccessibleName(/1$/);
+    await settle(page);
     await expect(pins(page)).toHaveCount(0);
-    await page.clock.runFor(1000);
-    await expect(late).toBeVisible();
-    // The widget asks SitePing to look for the place again about three seconds after a change.
+    await render();
     await page.clock.runFor(5000);
-    await expectPinOn(page, "Late one", late);
+    await expectPinOn(page, "Late one", region(page, "Late"));
   });
 }
 
@@ -162,6 +159,6 @@ test("a page left open during a publish can still submit; it is stored as v1", a
   await publish(site(2), { slug });
   await nextPoll(page, LATEST);
   await expect(page.getByRole("status")).toHaveText("New version available");
-  await comment(page, artifact(page).getByRole("region", { name: "Team" }), "Seen in the old one");
+  await comment(page, region(page, "Team"), "Seen in the old one");
   expect(await feedback(slug)).toMatchObject([{ version: 1, message: "Seen in the old one" }]);
 });

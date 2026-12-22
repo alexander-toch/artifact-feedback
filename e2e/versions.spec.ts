@@ -8,6 +8,7 @@ import {
   expect,
   feedback,
   LATEST,
+  launcher,
   nextPoll,
   open,
   openPanel,
@@ -16,10 +17,12 @@ import {
   passTime,
   pins,
   publish,
+  region,
   replies,
   reply,
   test,
   thread,
+  widgetIsThere,
 } from "./helpers.ts";
 import { html, section, site } from "./pages.ts";
 
@@ -30,7 +33,8 @@ const versionLabel = (page: Page) => page.locator(".versions .long");
 async function expectVersion(page: Page, version: number) {
   await expect(versionList(page)).toHaveValue(String(version));
   await expect(versionLabel(page)).toHaveText(`Version ${version}`);
-  await expect(artifact(page).getByRole("region", { name: `Text ${version}` })).toBeVisible();
+  await expect(region(page, `Text ${version}`)).toBeVisible();
+  await widgetIsThere(page);
 }
 
 async function publishThree() {
@@ -43,7 +47,7 @@ async function publishThree() {
 test("older versions are read-only", async ({ page }) => {
   const { slug, url } = await publish(site(1));
   await open(page, url, { name: "Dana" });
-  await comment(page, artifact(page).getByRole("region", { name: "Team" }), "Too expensive?");
+  await comment(page, region(page, "Team"), "Too expensive?");
   await openPanel(page);
   await openThread(page, "Too expensive");
   await reply(page, "And per person?");
@@ -52,9 +56,7 @@ test("older versions are read-only", async ({ page }) => {
   await page.goto(`${url}?v=1`);
   await expect(page.getByText("Older version, read-only")).toBeVisible();
   await expect(pins(page)).toHaveAccessibleName(/Open — Too expensive\?$/);
-  await artifact(page)
-    .getByRole("button", { name: /^Feedback menu/ })
-    .click();
+  await launcher(page).click();
   await expect(artifact(page).getByRole("menuitem")).toHaveText(["Show sidebar", "Show or hide markers"]);
   await artifact(page).getByRole("menuitem", { name: "Show sidebar" }).click();
 
@@ -155,7 +157,7 @@ test("a new version is announced, also after a failed request, and opens on Load
   await nextPoll(page, LATEST);
   await expect(page.getByRole("status")).toHaveText("New version available");
   await page.getByRole("button", { name: "Load" }).click();
-  await expect(artifact(page).getByRole("region", { name: "News" })).toBeVisible();
+  await expect(region(page, "News")).toBeVisible();
   await expect(versionList(page)).toHaveValue("2");
 });
 

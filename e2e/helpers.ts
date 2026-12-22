@@ -153,7 +153,9 @@ export const test = base.extend<{ noise: Noise }>({
 export const artifact = (page: Page) => page.locator("iframe").contentFrame();
 // For code that has to run in the artifact's own page.
 export const artifactRoot = (page: Page) => artifact(page).locator(":root");
+export const region = (page: Page, name: string) => artifact(page).getByRole("region", { name });
 export const widget = (page: Page) => artifact(page).locator(SITEPING.widget);
+export const launcher = (page: Page) => artifact(page).getByRole("button", { name: /^Feedback menu/ });
 export const nameButton = (page: Page) => page.getByRole("button", { name: /, Change name$/ });
 export const nameDialog = (page: Page) => page.getByRole("dialog", { name: "Your name" });
 export const form = (page: Page) => artifact(page).getByRole("dialog", { name: "Feedback form" });
@@ -175,21 +177,24 @@ export async function open(page: Page, url: string, { name }: { name?: string } 
     }, name);
   }
   await page.goto(url);
-  await expect(widget(page)).toBeAttached();
+  await widgetIsThere(page);
 }
+
+// Firefox warns about a script that a navigation interrupts, so wait for this before leaving a page.
+export const widgetIsThere = (page: Page) => expect(widget(page)).toBeAttached();
 
 export async function unlock(page: Page, url: string) {
   await page.goto(url);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Open" }).click();
-  await expect(page.locator("iframe")).toBeVisible();
+  await widgetIsThere(page);
 }
 
 const hasTouch = (page: Page) => (page.viewportSize()?.width ?? 0) < 500;
 export const press = (page: Page, target: Locator) => (hasTouch(page) ? target.tap() : target.click());
 
 export async function chooseFromMenu(page: Page, item: string) {
-  await press(page, artifact(page).getByRole("button", { name: /^Feedback menu/ }));
+  await press(page, launcher(page));
   await press(page, artifact(page).getByRole("menuitem", { name: item }));
 }
 

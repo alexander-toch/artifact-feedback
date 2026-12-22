@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import {
-  artifact,
   artifactRoot,
   cards,
   comment,
@@ -11,6 +10,7 @@ import {
   PLAIN,
   panel,
   publish,
+  region,
   SITEPING,
   test,
   thread,
@@ -53,7 +53,7 @@ test("every name of SitePing's own that the widget and these tests rely on still
   const { url } = await publish(html("Names", section("Text"), watch));
   const look = () => artifactRoot(page).evaluate("look()");
   await open(page, url, { name: "Dana" });
-  await comment(page, artifact(page).getByRole("region", { name: "Text" }), "One");
+  await comment(page, region(page, "Text"), "One");
   await openPanel(page);
   await cards(page).getByRole("checkbox").click();
   await look();

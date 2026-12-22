@@ -1,4 +1,3 @@
-import type { Page } from "@playwright/test";
 import {
   artifact,
   artifactRoot,
@@ -20,6 +19,7 @@ import {
   pins,
   press,
   publish,
+  region,
   replies,
   replyText,
   SITEPING,
@@ -29,13 +29,12 @@ import {
   thread,
   threadIsReady,
   widget,
+  widgetIsThere,
 } from "./helpers.ts";
 import { html, section, site } from "./pages.ts";
 
 // The review page opens no name dialog for this long after a cancelled one.
 const QUIET = 1000;
-
-const region = (page: Page, name: string) => artifact(page).getByRole("region", { name });
 
 test("password: wrong, right, then remembered", async ({ page, noise }) => {
   noise.allow(/401/);
@@ -53,6 +52,7 @@ test("password: wrong, right, then remembered", async ({ page, noise }) => {
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(`${url}?v=1`);
   await expect(region(page, "Old")).toBeVisible();
+  await widgetIsThere(page);
 
   const other = await publish(html("Dates", section("Dates")), { server: BRANDED });
   await page.goto(other.url);
