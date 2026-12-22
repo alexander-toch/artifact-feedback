@@ -1,4 +1,5 @@
 import { serve } from "@hono/node-server";
+import { PrismaStore } from "@siteping/adapter-prisma";
 import { createApp } from "./app.ts";
 import { Artifacts } from "./artifacts.ts";
 import { type Config, ConfigError, loadConfig } from "./config.ts";
@@ -13,8 +14,9 @@ try {
   process.exit(1);
 }
 
-const artifacts = new Artifacts(await openDb(config.dataDir));
+const db = await openDb(config.dataDir);
+const app = createApp({ config, artifacts: new Artifacts(db), comments: new PrismaStore(db) });
 
-serve({ fetch: createApp({ config, artifacts }).fetch, port: config.port }, ({ port }) => {
+serve({ fetch: app.fetch, port: config.port }, ({ port }) => {
   console.log(`Listening on port ${port}`);
 });

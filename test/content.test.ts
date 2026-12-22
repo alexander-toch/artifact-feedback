@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { buffer } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { serve } from "@hono/node-server";
+import { PrismaStore } from "@siteping/adapter-prisma";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { createApp } from "../src/app.ts";
 import { Artifacts, CHUNK_BYTES, type StoredFile } from "../src/artifacts.ts";
@@ -44,8 +45,9 @@ async function setup(files: StoredFile[] = FILES, publicUrl = PUBLIC_URL) {
     PUBLISH_TOKEN: "t".repeat(32),
     SECRET,
   });
-  const artifacts = new Artifacts(await testDb());
-  const app = createApp({ config, artifacts });
+  const db = await testDb();
+  const artifacts = new Artifacts(db);
+  const app = createApp({ config, artifacts, comments: new PrismaStore(db) });
 
   const publish = async (contents: StoredFile[]) => {
     const { id, slug } = await artifacts.create("T", contents);

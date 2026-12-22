@@ -57,7 +57,7 @@ function htmlTitle(files: StoredFile[]): string {
 }
 
 // The clock runs only while a chunk is awaited, so a slow consumer does not count against the client.
-function failWhenIdle(body: ReadableStream<Uint8Array>, idleMs: number): ReadableStream<Uint8Array> {
+export function failWhenIdle(body: ReadableStream<Uint8Array>, idleMs: number): ReadableStream<Uint8Array> {
   const reader = body.getReader();
   let idle: NodeJS.Timeout | undefined;
   return new ReadableStream<Uint8Array>(

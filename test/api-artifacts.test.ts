@@ -6,6 +6,7 @@ import { buffer, text } from "node:stream/consumers";
 import { setImmediate, setTimeout as sleep } from "node:timers/promises";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { serve } from "@hono/node-server";
+import { PrismaStore } from "@siteping/adapter-prisma";
 import { extract, pack } from "tar-stream";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { createApp } from "../src/app.ts";
@@ -29,7 +30,7 @@ async function setup(env: Record<string, string> = {}, bodyIdleMs?: number) {
   });
   const db = await testDb();
   const artifacts = new Artifacts(db);
-  const app = createApp({ config, artifacts, bodyIdleMs });
+  const app = createApp({ config, artifacts, comments: new PrismaStore(db), bodyIdleMs });
 
   const call = async (method: string, path: string, body?: BodyInit, headers: Record<string, string> = {}) =>
     app.request(path, { method, body, headers: { ...auth, ...headers } });

@@ -1,3 +1,4 @@
+import { PrismaStore } from "@siteping/adapter-prisma";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { createApp } from "../src/app.ts";
 import { Artifacts } from "../src/artifacts.ts";
@@ -19,8 +20,9 @@ async function setup(env: NodeJS.ProcessEnv = {}, title = "Quarterly report", ve
     SECRET,
     ...env,
   });
-  const artifacts = new Artifacts(await testDb());
-  const app = createApp({ config, artifacts });
+  const db = await testDb();
+  const artifacts = new Artifacts(db);
+  const app = createApp({ config, artifacts, comments: new PrismaStore(db) });
   const files = [{ path: "index.html", contentType: "text/html", data: Buffer.from("<p>x</p>") }];
   const { id, slug } = await artifacts.create(title, files);
   for (let base = 1; base < versions; base++) await artifacts.publish(slug, files, { base, force: false });
