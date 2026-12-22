@@ -9,6 +9,8 @@
     "node": ">=22.18"
   },
   "scripts": {
+    "postinstall": "npm run generate",
+    "generate": "CHECKPOINT_DISABLE=1 prisma generate --schema prisma/sqlite/schema.prisma",
     "dev": "node --watch src/server.ts",
     "build": "node scripts/build.mjs",
     "lint": "biome check .",
@@ -18,10 +20,15 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",
-    "hono": "^5.0.5"
+    "@prisma/adapter-better-sqlite3": "6.19.3",
+    "@prisma/client": "6.19.3",
+    "@siteping/adapter-prisma": "0.7.2",
+    "hono": "^5.0.5",
+    "prisma": "6.19.3"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
+    "@siteping/adapter-kit": "0.2.1",
     "@types/node": "^22.20.8",
     "esbuild": "^0.28.2",
     "typescript": "^7.1.2",

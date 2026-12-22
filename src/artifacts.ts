@@ -1,0 +1,241 @@
+import { createHash, randomBytes } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
+import type { Db } from "./db.ts";
+import { exclusive } from "./exclusive.ts";
+
+export type StoredFile = { path: string; contentType: string; data: Uint8Array };
+export type FileInfo = { path: string; contentType: string; hash: string; size: number };
+
+export type ArtifactSummary = {
+  id: string;
+  slug: string;
+  title: string;
+  latest: number;
+  openComments: number;
+  expireAfterDays: number | null;
+  lastActivityAt: Date;
+  createdAt: Date;
+};
+
+export const CHUNK_BYTES = 256 * 1024;
+
+export class NotFound extends Error {
+  override name = "NotFound";
+}
+
+export class Outdated extends Error {
+  override name = "Outdated";
+  latest: number;
+  constructor(latest: number) {
+    super(`The latest version is ${latest}`);
+    this.latest = latest;
+  }
+}
+
+const OPEN = { status: { in: ["open", "in_progress"] } };
+const FILE = { path: true, contentType: true, blob: true };
+
+// SQLite calls are synchronous, so a loop over them blocks every other request unless it yields.
+const yieldToOthers = () => setImmediate();
+
+const newSlug = () => randomBytes(16).toString("base64url");
+
+const toFileInfo = (row: { path: string; contentType: string; blob: { hash: string; size: number } }) => ({
+  path: row.path,
+  contentType: row.contentType,
+  hash: row.blob.hash,
+  size: row.blob.size,
+});
+
+export class Artifacts {
+  #db: Db;
+  #exclusive = exclusive();
+
+  constructor(db: Db) {
+    this.#db = db;
+  }
+
+  create(title: string, files: StoredFile[]): Promise<{ id: string; slug: string; version: 1 }> {
+    return this.#exclusive(async () => {
+      const rows = await this.#store(files);
+      const { id, slug } = await this.#db.artifact.create({
+        data: {
+          slug: newSlug(),
+          title,
+          versions: { create: { number: 1, files: { createMany: { data: rows } } } },
+        },
+      });
+      return { id, slug, version: 1 };
+    });
+  }
+
+  publish(
+    slug: string,
+    files: StoredFile[],
+    opts: { base: number; force: boolean },
+  ): Promise<{ version: number }> {
+    return this.#exclusive(async () => {
+      const id = await this.#id(slug);
+      const latest = await this.#latest(id);
+      if (!opts.force && opts.base !== latest) throw new Outdated(latest);
+
+      const rows = await this.#store(files);
+      const version = latest + 1;
+      try {
+        await this.#db.version.create({
+          data: { artifactId: id, number: version, files: { createMany: { data: rows } } },
+        });
+      } catch (error) {
+        const now = await this.#latest(id);
+        if (now > latest) throw new Outdated(now);
+        throw error;
+      }
+      await this.touch(id);
+      return { version };
+    });
+  }
+
+  async list(): Promise<ArtifactSummary[]> {
+    const [artifacts, versions, comments] = await Promise.all([
+      this.#db.artifact.findMany({ orderBy: { lastActivityAt: "desc" } }),
+      this.#db.version.groupBy({ by: "artifactId", _max: { number: true } }),
+      this.#db.sitepingFeedback.groupBy({ by: "projectName", where: OPEN, _count: true }),
+    ]);
+    const latest = new Map(versions.map((v) => [v.artifactId, v._max.number]));
+    const open = new Map(comments.map((c) => [c.projectName, c._count]));
+    return artifacts.flatMap((artifact) => {
+      const number = latest.get(artifact.id);
+      return number ? [{ ...artifact, latest: number, openComments: open.get(artifact.id) ?? 0 }] : [];
+    });
+  }
+
+  async get(slug: string): Promise<ArtifactSummary & { versions: { number: number; createdAt: Date }[] }> {
+    const artifact = await this.#db.artifact.findUnique({
+      where: { slug },
+      include: { versions: { select: { number: true, createdAt: true }, orderBy: { number: "asc" } } },
+    });
+    const latest = artifact?.versions.at(-1)?.number;
+    if (!artifact || !latest) throw new NotFound();
+    const openComments = await this.#db.sitepingFeedback.count({
+      where: { projectName: artifact.id, ...OPEN },
+    });
+    return { ...artifact, latest, openComments };
+  }
+
+  async update(slug: string, patch: { title?: string; expireAfterDays?: number | null }): Promise<void> {
+    const { title, expireAfterDays } = patch;
+    const id = await this.#id(slug);
+    await this.#db.artifact.updateMany({ where: { id }, data: { title, expireAfterDays } });
+  }
+
+  async replaceSlug(slug: string): Promise<string> {
+    const next = newSlug();
+    const { count } = await this.#db.artifact.updateMany({ where: { slug }, data: { slug: next } });
+    if (count === 0) throw new NotFound();
+    return next;
+  }
+
+  delete(slug: string): Promise<void> {
+    return this.#exclusive(async () => {
+      const artifact = await this.#db.artifact.findUnique({ where: { slug }, select: { id: true } });
+      if (artifact) {
+        await this.#db.$transaction([
+          this.#db.sitepingFeedback.deleteMany({ where: { projectName: artifact.id } }),
+          this.#db.artifact.deleteMany({ where: { id: artifact.id } }),
+        ]);
+      }
+      // Also for an unknown slug: a crash may have removed the artifact but not its content.
+      await this.#removeUnusedContent();
+      if (!artifact) throw new NotFound();
+    });
+  }
+
+  async isCurrent(id: string, slug: string): Promise<boolean> {
+    return (await this.#db.artifact.count({ where: { id, slug } })) > 0;
+  }
+
+  async file(id: string, version: number, path: string): Promise<FileInfo | null> {
+    const row = await this.#db.versionFile.findUnique({
+      where: { artifactId_number_path: { artifactId: id, number: version, path } },
+      select: FILE,
+    });
+    return row && toFileInfo(row);
+  }
+
+  async files(id: string, version: number): Promise<FileInfo[]> {
+    const rows = await this.#db.versionFile.findMany({
+      where: { artifactId: id, number: version },
+      select: FILE,
+      orderBy: { path: "asc" },
+    });
+    return rows.map(toFileInfo);
+  }
+
+  async *read(file: FileInfo, start = 0, end = file.size - 1): AsyncGenerator<Uint8Array> {
+    const stop = Math.min(end + 1, file.size);
+    for (let index = Math.floor(start / CHUNK_BYTES); index * CHUNK_BYTES < stop; index++) {
+      await yieldToOthers();
+      const chunk = await this.#db.blobChunk.findUnique({
+        where: { hash_index: { hash: file.hash, index } },
+        select: { data: true },
+      });
+      if (!chunk) throw new Error(`Content ${file.hash} is missing chunk ${index}`);
+      const offset = index * CHUNK_BYTES;
+      yield chunk.data.subarray(Math.max(start - offset, 0), stop - offset);
+    }
+  }
+
+  async touch(id: string, at = new Date()): Promise<void> {
+    await this.#db.artifact.updateMany({
+      where: { id, lastActivityAt: { lt: at } },
+      data: { lastActivityAt: at },
+    });
+  }
+
+  async #id(slug: string): Promise<string> {
+    const artifact = await this.#db.artifact.findUnique({ where: { slug }, select: { id: true } });
+    if (!artifact) throw new NotFound();
+    return artifact.id;
+  }
+
+  async #latest(id: string): Promise<number> {
+    const { _max } = await this.#db.version.aggregate({
+      where: { artifactId: id },
+      _max: { number: true },
+    });
+    return _max.number ?? 0;
+  }
+
+  async #store(files: StoredFile[]) {
+    const rows = [];
+    for (const { path, contentType, data } of files) {
+      await yieldToOthers();
+      const hash = createHash("sha256").update(data).digest("hex");
+      rows.push({ path, contentType, blobHash: hash });
+      if (await this.#db.blob.findUnique({ where: { hash } })) continue;
+
+      await this.#db.blobChunk.deleteMany({ where: { hash } });
+      for (let index = 0; index * CHUNK_BYTES < data.length; index++) {
+        await yieldToOthers();
+        const chunk = new Uint8Array(data.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES));
+        await this.#db.blobChunk.createMany({ data: { hash, index, data: chunk } });
+      }
+      await this.#db.blob.create({ data: { hash, size: data.length } });
+    }
+    return rows;
+  }
+
+  async #removeUnusedContent(): Promise<void> {
+    const unused = await this.#db.blob.findMany({
+      where: { files: { none: {} } },
+      select: { hash: true },
+    });
+    for (const { hash } of unused) {
+      await yieldToOthers();
+      await this.#db.$transaction([
+        this.#db.blob.delete({ where: { hash } }),
+        this.#db.blobChunk.deleteMany({ where: { hash } }),
+      ]);
+    }
+  }
+}

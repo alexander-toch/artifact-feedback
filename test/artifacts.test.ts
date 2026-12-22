@@ -1,0 +1,305 @@
+import { createHash, randomBytes } from "node:crypto";
+import { PrismaStore } from "@siteping/adapter-prisma";
+import { beforeEach, expect, test } from "vitest";
+import { Artifacts, CHUNK_BYTES, NotFound, Outdated, type StoredFile } from "../src/artifacts.ts";
+import type { Db } from "../src/db.ts";
+import { testDb } from "./helpers.ts";
+
+let db: Db;
+let a: Artifacts;
+
+beforeEach(async () => {
+  db = await testDb();
+  a = new Artifacts(db);
+});
+
+const html = (content: string | Uint8Array, path = "index.html"): StoredFile => ({
+  path,
+  contentType: "text/html",
+  data: typeof content === "string" ? new TextEncoder().encode(content) : content,
+});
+
+async function collect(content: AsyncIterable<Uint8Array>) {
+  const parts: Uint8Array[] = [];
+  for await (const part of content) parts.push(part);
+  return parts;
+}
+
+async function chunks(id: string, version: number, range: [number?, number?] = [], path = "index.html") {
+  const file = await a.file(id, version, path);
+  if (!file) throw new Error("file missing");
+  return collect(a.read(file, ...range));
+}
+
+async function addFeedback(projectName: string, clientId: string, status?: "in_progress" | "resolved") {
+  const store = new PrismaStore(db);
+  const feedback = await store.createFeedback({
+    projectName,
+    clientId,
+    type: "bug",
+    message: "Looks off",
+    status: "open",
+    url: "https://x.test/",
+    viewport: "1280x720",
+    userAgent: "test",
+    authorName: "Ann",
+    authorEmail: "ann@x.test",
+    annotations: [],
+  });
+  await store.addComment?.(feedback.id, {
+    clientId: `${clientId}-reply`,
+    body: "Agreed",
+    authorName: "Bob",
+    authorEmail: "bob@x.test",
+    authorRole: "client",
+  });
+  if (status === "resolved") await store.updateFeedback(feedback.id, { status, resolvedAt: new Date() });
+  if (status === "in_progress") await store.updateFeedback(feedback.id, { status, resolvedAt: null });
+}
+
+test("create returns a slug with 128 bits or more", async () => {
+  const one = await a.create("One", [html("1")]);
+  const two = await a.create("Two", [html("2")]);
+  expect(one).toMatchObject({ version: 1, slug: expect.stringMatching(/^[A-Za-z0-9_-]{22,}$/) });
+  expect(two.slug).not.toBe(one.slug);
+});
+
+test("publish adds version 2 and get lists both", async () => {
+  const { id, slug } = await a.create("One", [html("1")]);
+  expect(await a.publish(slug, [html("2")], { base: 1, force: false })).toEqual({ version: 2 });
+  expect(await a.get(slug)).toEqual({
+    id,
+    slug,
+    title: "One",
+    latest: 2,
+    openComments: 0,
+    expireAfterDays: null,
+    lastActivityAt: expect.any(Date),
+    createdAt: expect.any(Date),
+    versions: [
+      { number: 1, createdAt: expect.any(Date) },
+      { number: 2, createdAt: expect.any(Date) },
+    ],
+  });
+  expect(Buffer.concat(await chunks(id, 1)).toString()).toBe("1");
+  expect(Buffer.concat(await chunks(id, 2)).toString()).toBe("2");
+});
+
+test("publish with an old base throws Outdated with latest", async () => {
+  const { slug } = await a.create("One", [html("1")]);
+  await a.publish(slug, [html("2")], { base: 1, force: false });
+  const publish = a.publish(slug, [html("3")], { base: 1, force: false });
+  await expect(publish).rejects.toBeInstanceOf(Outdated);
+  await expect(publish).rejects.toMatchObject({ latest: 2 });
+});
+
+test("force publishes over a newer version", async () => {
+  const { slug } = await a.create("One", [html("1")]);
+  await a.publish(slug, [html("2")], { base: 1, force: false });
+  expect(await a.publish(slug, [html("3")], { base: 1, force: true })).toEqual({ version: 3 });
+});
+
+test.each([
+  ["one instance", () => a],
+  ["two instances", () => new Artifacts(db)],
+])("two simultaneous publishes from one base in %s: one wins", async (_, other) => {
+  const { slug } = await a.create("One", [html("1")]);
+  const r = await Promise.allSettled([
+    a.publish(slug, [html("2")], { base: 1, force: false }),
+    other().publish(slug, [html("3")], { base: 1, force: false }),
+  ]);
+  expect(r.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+  const reason = r.find((x) => x.status === "rejected")?.reason;
+  expect(reason).toBeInstanceOf(Outdated);
+  expect(reason.latest).toBe(2);
+});
+
+test("identical content is stored once across versions", async () => {
+  const { id, slug } = await a.create("One", [html("same"), html("same", "copy.html")]);
+  await a.publish(slug, [html("same")], { base: 1, force: false });
+  expect(await db.blob.count()).toBe(1);
+  expect(await db.blobChunk.count()).toBe(1);
+  expect(Buffer.concat(await chunks(id, 2)).toString()).toBe("same");
+});
+
+test("delete keeps blobs another artifact uses", async () => {
+  const one = await a.create("One", [html("shared"), html("own", "own.html")]);
+  const two = await a.create("Two", [html("shared")]);
+  await a.delete(one.slug);
+  expect(await db.blob.count()).toBe(1);
+  expect(await db.blobChunk.count()).toBe(1);
+  expect(Buffer.concat(await chunks(two.id, 1)).toString()).toBe("shared");
+});
+
+test("a publish that reuses content during a delete keeps that content", async () => {
+  const one = await a.create("One", [html("shared")]);
+  const two = await a.create("Two", [html("2")]);
+  await Promise.all([a.delete(one.slug), a.publish(two.slug, [html("shared")], { base: 1, force: false })]);
+  expect(Buffer.concat(await chunks(two.id, 2)).toString()).toBe("shared");
+});
+
+test("delete removes comments, versions and unused blobs", async () => {
+  const one = await a.create("One", [html("1")]);
+  const two = await a.create("Two", [html("2")]);
+  await a.publish(one.slug, [html("3")], { base: 1, force: false });
+  await addFeedback(one.id, "one");
+  await addFeedback(two.id, "two");
+  await a.delete(one.slug);
+  expect((await a.list()).map((x) => x.id)).toEqual([two.id]);
+  expect(await db.version.count()).toBe(1);
+  expect(await db.versionFile.count()).toBe(1);
+  expect(await db.blob.count()).toBe(1);
+  expect(await db.blobChunk.count()).toBe(1);
+  expect(await db.sitepingFeedback.findMany({ select: { projectName: true } })).toEqual([
+    { projectName: two.id },
+  ]);
+  expect(await db.sitepingComment.count()).toBe(1);
+});
+
+test("a repeated delete removes content that a crash left behind", async () => {
+  const { slug } = await a.create("One", [html("1")]);
+  await db.artifact.deleteMany();
+  await expect(a.delete(slug)).rejects.toBeInstanceOf(NotFound);
+  expect(await db.blob.count()).toBe(0);
+  expect(await db.blobChunk.count()).toBe(0);
+});
+
+test("replaceSlug: old slug throws NotFound, versions stay", async () => {
+  const { id, slug } = await a.create("One", [html("1")]);
+  const next = await a.replaceSlug(slug);
+  expect(next).toMatch(/^[A-Za-z0-9_-]{22,}$/);
+  await expect(a.get(slug)).rejects.toBeInstanceOf(NotFound);
+  expect(await a.get(next)).toMatchObject({ id, versions: [{ number: 1 }] });
+  expect(await a.isCurrent(id, slug)).toBe(false);
+  expect(await a.isCurrent(id, next)).toBe(true);
+});
+
+test("unknown slugs throw NotFound", async () => {
+  for (const call of [
+    a.get("nope"),
+    a.publish("nope", [html("1")], { base: 1, force: true }),
+    a.update("nope", { title: "x" }),
+    a.replaceSlug("nope"),
+    a.delete("nope"),
+  ]) {
+    await expect(call).rejects.toBeInstanceOf(NotFound);
+  }
+});
+
+test("update changes only the given fields", async () => {
+  const { slug } = await a.create("One", [html("1")]);
+  await a.update(slug, { expireAfterDays: 0 });
+  await a.update(slug, { title: "Renamed" });
+  await a.update(slug, {});
+  expect(await a.get(slug)).toMatchObject({ title: "Renamed", expireAfterDays: 0 });
+  await a.update(slug, { expireAfterDays: null });
+  expect(await a.get(slug)).toMatchObject({ title: "Renamed", expireAfterDays: null });
+});
+
+test("list counts open and in_progress comments only", async () => {
+  const one = await a.create("One", [html("1")]);
+  const two = await a.create("Two", [html("2")]);
+  await a.publish(one.slug, [html("3")], { base: 1, force: false });
+  await addFeedback(one.id, "open");
+  await addFeedback(one.id, "progress", "in_progress");
+  await addFeedback(one.id, "resolved", "resolved");
+  const list = await a.list();
+  expect(list).toHaveLength(2);
+  expect(list).toContainEqual(expect.objectContaining({ id: one.id, latest: 2, openComments: 2 }));
+  expect(list).toContainEqual(expect.objectContaining({ id: two.id, latest: 1, openComments: 0 }));
+  expect(await a.get(one.slug)).toMatchObject({ openComments: 2 });
+});
+
+test("touch moves lastActivityAt forwards only", async () => {
+  const { id, slug } = await a.create("One", [html("1")]);
+  const later = new Date(Date.now() + 60_000);
+  await a.touch(id, later);
+  await a.touch(id);
+  expect((await a.get(slug)).lastActivityAt).toEqual(later);
+});
+
+test("publish counts as activity", async () => {
+  const { slug } = await a.create("One", [html("1")]);
+  await db.artifact.updateMany({ data: { lastActivityAt: new Date(0) } });
+  await a.publish(slug, [html("2")], { base: 1, force: false });
+  expect((await a.get(slug)).lastActivityAt.getTime()).toBeGreaterThan(Date.now() - 60_000);
+});
+
+test("file and files describe the content", async () => {
+  const { id } = await a.create("One", [html("hello"), html("b", "assets/b.html")]);
+  const index = {
+    path: "index.html",
+    contentType: "text/html",
+    hash: createHash("sha256").update("hello").digest("hex"),
+    size: 5,
+  };
+  expect(await a.file(id, 1, "index.html")).toEqual(index);
+  expect(await a.files(id, 1)).toEqual([expect.objectContaining({ path: "assets/b.html", size: 1 }), index]);
+});
+
+test("file returns null for an unknown path", async () => {
+  const { id } = await a.create("One", [html("1")]);
+  expect(await a.file(id, 1, "nope.html")).toBeNull();
+  expect(await a.file(id, 2, "index.html")).toBeNull();
+});
+
+test("a 1 MB file reads back identical, in chunks of 256 KB or less", async () => {
+  const data = randomBytes(1024 * 1024 + 7);
+  const { id } = await a.create("Big", [html(data)]);
+  const parts = await chunks(id, 1);
+  expect(Math.max(...parts.map((p) => p.length))).toBeLessThanOrEqual(CHUNK_BYTES);
+  expect(Buffer.concat(parts).equals(data)).toBe(true);
+});
+
+test("other requests get a turn between chunks", async () => {
+  let turns = 0;
+  const timer = setInterval(() => turns++, 0);
+  try {
+    const { id } = await a.create("Big", [html(randomBytes(8 * CHUNK_BYTES))]);
+    expect(turns).toBeGreaterThanOrEqual(4);
+    turns = 0;
+    await chunks(id, 1);
+    expect(turns).toBeGreaterThanOrEqual(4);
+  } finally {
+    clearInterval(timer);
+  }
+});
+
+test("read returns exactly the requested range", async () => {
+  const data = randomBytes(3 * CHUNK_BYTES);
+  const { id } = await a.create("Big", [html(data)]);
+  for (const [start, end] of [
+    [262143, 262144],
+    [0, 0],
+    [CHUNK_BYTES, 2 * CHUNK_BYTES - 1],
+    [10, 2 * CHUNK_BYTES + 5],
+    [data.length - 1, data.length + 100],
+  ] as const) {
+    const part = Buffer.concat(await chunks(id, 1, [start, end]));
+    expect(part.equals(data.subarray(start, end + 1)), `${start}-${end}`).toBe(true);
+  }
+});
+
+test("read fails instead of truncating when content disappears", async () => {
+  const { id, slug } = await a.create("One", [html("1")]);
+  const file = await a.file(id, 1, "index.html");
+  await a.delete(slug);
+  if (!file) throw new Error("file missing");
+  await expect(collect(a.read(file))).rejects.toThrow("missing");
+});
+
+test("an empty file is stored and read", async () => {
+  const { id } = await a.create("Empty", [html("")]);
+  expect(await a.file(id, 1, "index.html")).toMatchObject({ size: 0 });
+  expect(await chunks(id, 1)).toEqual([]);
+});
+
+test("leftover chunks from an interrupted upload are replaced", async () => {
+  const hash = createHash("sha256").update("good").digest("hex");
+  await db.blobChunk.createMany({
+    data: [0, 1].map((index) => ({ hash, index, data: new TextEncoder().encode("stale") })),
+  });
+  const { id } = await a.create("One", [html("good")]);
+  expect(Buffer.concat(await chunks(id, 1)).toString()).toBe("good");
+  expect(await db.blobChunk.count()).toBe(1);
+});

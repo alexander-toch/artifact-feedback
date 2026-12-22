@@ -1,0 +1,126 @@
+generator client {
+  provider   = "prisma-client-js"
+  engineType = "client"
+  output     = "../../generated/sqlite"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model SitepingFeedback {
+  id               String               @id @default(cuid())
+  projectName      String
+  type             String
+  message          String
+  status           String               @default("open")
+  url              String
+  urlPattern       String?
+  screenshotUrl    String?
+  screenshotRegion Json?
+  diagnostics      Json?
+  viewport         String
+  userAgent        String
+  authorName       String
+  authorEmail      String
+  clientId         String               @unique
+  resolvedAt       DateTime?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  annotations      SitepingAnnotation[]
+  comments         SitepingComment[]
+
+  @@index([projectName])
+  @@index([projectName, status, createdAt])
+  @@index([projectName, url])
+}
+
+model SitepingAnnotation {
+  id               String           @id @default(cuid())
+  feedbackId       String
+  feedback         SitepingFeedback @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
+  cssSelector      String
+  xpath            String
+  textSnippet      String
+  elementTag       String
+  elementId        String?
+  textPrefix       String
+  textSuffix       String
+  fingerprint      String
+  neighborText     String
+  anchorKey        String?
+  xPct             Float
+  yPct             Float
+  wPct             Float
+  hPct             Float
+  scrollX          Float
+  scrollY          Float
+  viewportW        Int
+  viewportH        Int
+  devicePixelRatio Float            @default(1)
+  createdAt        DateTime         @default(now())
+
+  @@index([feedbackId])
+}
+
+model SitepingComment {
+  id          String           @id @default(cuid())
+  feedbackId  String
+  feedback    SitepingFeedback @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
+  body        String
+  authorName  String
+  authorEmail String
+  authorRole  String           @default("client")
+  clientId    String           @unique
+  createdAt   DateTime         @default(now())
+
+  @@index([feedbackId, createdAt])
+}
+
+model Artifact {
+  id              String    @id @default(cuid())
+  slug            String    @unique
+  title           String
+  expireAfterDays Int? // null: deployment default, 0: never
+  lastActivityAt  DateTime  @default(now())
+  createdAt       DateTime  @default(now())
+  versions        Version[]
+}
+
+model Version {
+  artifactId String
+  number     Int
+  createdAt  DateTime      @default(now())
+  artifact   Artifact      @relation(fields: [artifactId], references: [id], onDelete: Cascade)
+  files      VersionFile[]
+
+  @@id([artifactId, number])
+}
+
+model VersionFile {
+  artifactId  String
+  number      Int
+  path        String
+  contentType String
+  blobHash    String
+  version     Version @relation(fields: [artifactId, number], references: [artifactId, number], onDelete: Cascade)
+  blob        Blob    @relation(fields: [blobHash], references: [hash])
+
+  @@id([artifactId, number, path])
+  @@index([blobHash])
+}
+
+model Blob {
+  hash  String        @id
+  size  Int
+  files VersionFile[]
+}
+
+model BlobChunk {
+  hash  String
+  index Int
+  data  Bytes
+
+  @@id([hash, index])
+}
