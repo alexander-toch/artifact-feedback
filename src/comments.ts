@@ -21,6 +21,8 @@ const MAX_BODY_BYTES = 64 * 1024;
 const MAX_URL = 500;
 // A path, not another host: no second slash or backslash, nothing a browser would drop before reading it.
 const PAGE_PATH = /^\/(?![/\\])\P{Cc}*$/u;
+// SitePing's own pattern.
+const CLIENT_ID = /^[a-zA-Z0-9_-]+$/;
 const WRITES_PER_MINUTE = 60;
 const BODY_IDLE_MS = 30_000;
 // Allowed for a write grant only; anything not named here is refused, the delete actions included.
@@ -76,7 +78,11 @@ export function whenSentOrClosed(socket: Socket, response: ServerResponse, done:
     done();
     return;
   }
+  let ended = false;
   const end = () => {
+    // off() does not stop a close that is already being emitted from calling this again.
+    if (ended) return;
+    ended = true;
     socket.off("close", end);
     socket.setMaxListeners(socket.getMaxListeners() - 1);
     stop();
@@ -222,8 +228,11 @@ export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_I
       if (problem) return refuse(c.req.raw, 400, problem);
       // A replay adds nothing, so it is answered at the limit too. Parallel writes may overshoot a little.
       const { clientId } = value;
+      // SitePing refuses any other string itself; Prisma throws on a lone surrogate.
+      const refused = typeof clientId === "string" && !CLIENT_ID.test(clientId);
       if (
         grant.write &&
+        !refused &&
         (await artifacts.countComments(grant.artifactId)) >= MAX_COMMENTS_PER_ARTIFACT &&
         !(
           typeof clientId === "string" &&

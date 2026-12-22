@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import type { Server, ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { type AddressInfo, connect, Socket } from "node:net";
 import { PassThrough } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -585,6 +585,27 @@ test("a replay at the limit is answered, and says nothing about another artifact
   await create(b.id, b.grant());
 });
 
+test("a clientId SitePing refuses is not looked up at the limit", async () => {
+  const { db, artifacts, artifact, send, create } = await setup();
+  const a = await artifact();
+  const { id } = await create(a.id, a.grant());
+  await db.sitepingFeedback.createMany({
+    data: Array.from({ length: MAX_COMMENTS_PER_ARTIFACT }, (_, i) => seedRow(a.id, `seed-${i}`)),
+  });
+  const lookup = vi.spyOn(artifacts, "hasClientId");
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => void vi.restoreAllMocks());
+
+  const clientId = "\ud800";
+  for (const body of [feedback(a.id, { clientId }), reply(a.id, id, { clientId })]) {
+    const res = await send("POST", a.grant(), body);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("clientId must be alphanumeric");
+  }
+  expect(lookup).not.toHaveBeenCalled();
+  expect(log).not.toHaveBeenCalled();
+});
+
 test("a comment or reply has at most 2000 characters", async () => {
   const { artifact, send, create, rows } = await setup();
   const a = await artifact();
@@ -741,6 +762,22 @@ test("a place is given back once, also for a response that never ends", async ()
   const gone = new Socket().destroy();
   const done = vi.fn();
   whenSentOrClosed(gone, new PassThrough() as unknown as ServerResponse, done);
+  expect(done).toHaveBeenCalledOnce();
+});
+
+// Node's own socket listener closes the response first, so both listeners see the same close.
+test("a place is given back once when the client leaves before the answer", async () => {
+  const done = vi.fn();
+  const server = createServer((req, res) => whenSentOrClosed(req.socket, res, done)).listen(0, "127.0.0.1");
+  onTestFinished(() => void server.close());
+  await once(server, "listening");
+  const received = once(server, "request");
+  const client = connect((server.address() as AddressInfo).port, "127.0.0.1");
+  client.write("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+  const [request] = (await received) as [IncomingMessage];
+  const closed = once(request.socket, "close");
+  client.destroy();
+  await closed;
   expect(done).toHaveBeenCalledOnce();
 });
 
