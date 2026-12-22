@@ -27,6 +27,9 @@ export type PageData = {
   write: boolean;
 };
 
+// Control characters take six bytes each in a response and mean nothing in a comment.
+export const plainText = (text: string) => text.replaceAll("\r\n", "\n").replace(/[^\P{Cc}\t\n]/gu, "");
+
 // Empty when nothing usable is left.
 export const cleanName = (name: string) =>
   Array.from(name.replace(/\p{Cc}/gu, "").trim())

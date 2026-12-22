@@ -11,6 +11,8 @@ const FILES: Record<string, string> = {
   "review.css": "text/css; charset=utf-8",
   "widget.js": "text/javascript; charset=utf-8",
 };
+// Stands for this deployment in skill/SKILL.md.
+const EXAMPLE_URL = "https://artifacts.example.com";
 const LICENSES = "widget.js.LEGAL.txt";
 
 const withTag = (data: Buffer, headers: Record<string, string>) => {
@@ -43,6 +45,12 @@ export function publicRoutes({ config }: Pick<AppDeps, "config">): Hono {
   }
   serve(`/${LICENSES}`, read(LICENSES), {
     "Content-Type": "text/plain; charset=utf-8",
+    "Cache-Control": "no-cache",
+  });
+
+  const skill = readFileSync(new URL("../skill/SKILL.md", import.meta.url), "utf8");
+  serve("/skill.md", Buffer.from(skill.replaceAll(EXAMPLE_URL, () => config.publicUrl)), {
+    "Content-Type": "text/markdown; charset=utf-8",
     "Cache-Control": "no-cache",
   });
 

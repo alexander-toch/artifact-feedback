@@ -17,6 +17,21 @@ export type ArtifactSummary = {
   createdAt: Date;
 };
 
+export type FeedbackRow = {
+  id: string;
+  status: string;
+  type: string;
+  url: string;
+  urlPattern: string | null;
+  authorName: string;
+  message: string;
+  annotations: { cssSelector: string; elementTag: string; textSnippet: string; anchorKey: string | null }[];
+  comments?: ReplyRow[];
+  createdAt: Date;
+};
+export type ReplyRow = { id: string; authorName: string; authorRole: string; body: string; createdAt: Date };
+
+export const FEEDBACK_PER_PAGE = 100;
 export const CHUNK_BYTES = 256 * 1024;
 
 export class NotFound extends Error {
@@ -33,6 +48,29 @@ export class Outdated extends Error {
 }
 
 const OPEN = { status: { in: ["open", "in_progress"] } };
+const FILTERS = { open: OPEN, closed: { status: { in: ["resolved", "wont_fix"] } }, all: {} };
+export type FeedbackFilter = keyof typeof FILTERS;
+export const isFeedbackFilter = (value: string): value is FeedbackFilter => Object.hasOwn(FILTERS, value);
+
+const OLDEST_FIRST = [{ createdAt: "asc" as const }, { id: "asc" as const }];
+const FEEDBACK = {
+  id: true,
+  status: true,
+  type: true,
+  url: true,
+  urlPattern: true,
+  authorName: true,
+  message: true,
+  annotations: {
+    select: { cssSelector: true, elementTag: true, textSnippet: true, anchorKey: true },
+    orderBy: OLDEST_FIRST,
+  },
+  comments: {
+    select: { id: true, authorName: true, authorRole: true, body: true, createdAt: true },
+    orderBy: OLDEST_FIRST,
+  },
+  createdAt: true,
+};
 const FILE = { path: true, contentType: true, blob: true };
 
 // SQLite calls are synchronous, so a loop over them blocks every other request unless it yields.
@@ -195,11 +233,40 @@ export class Artifacts {
     }
   }
 
-  async countComments(id: string): Promise<number> {
+  // SitePing's store lists the newest first only.
+  async feedback(
+    slug: string,
+    filter: FeedbackFilter,
+    page: number,
+  ): Promise<{ rows: FeedbackRow[]; total: number }> {
+    const where = { projectName: await this.#id(slug), ...FILTERS[filter] };
+    const [rows, total] = await Promise.all([
+      this.#db.sitepingFeedback.findMany({
+        where,
+        select: FEEDBACK,
+        orderBy: OLDEST_FIRST,
+        skip: (page - 1) * FEEDBACK_PER_PAGE,
+        take: FEEDBACK_PER_PAGE,
+      }),
+      this.#db.sitepingFeedback.count({ where }),
+    ]);
+    return { rows, total };
+  }
+
+  async artifactOf(feedbackId: string): Promise<string> {
+    const row = await this.#db.sitepingFeedback.findUnique({
+      where: { id: feedbackId },
+      select: { projectName: true },
+    });
+    if (!row) throw new NotFound();
+    return row.projectName;
+  }
+
+  async countReviewerComments(id: string): Promise<number> {
     const [{ total }] = await this.#db.$queryRaw<[{ total: bigint }]>`
       SELECT (SELECT COUNT(*) FROM SitepingFeedback WHERE projectName = ${id})
         + (SELECT COUNT(*) FROM SitepingComment c JOIN SitepingFeedback f ON f.id = c.feedbackId
-           WHERE f.projectName = ${id}) AS total`;
+           WHERE f.projectName = ${id} AND c.authorRole <> 'team') AS total`;
     return Number(total);
   }
 

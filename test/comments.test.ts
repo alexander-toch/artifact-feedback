@@ -516,7 +516,7 @@ const seedReply = (feedbackId: string, clientId: string) => ({
   body: "b",
   authorName: "a",
   authorEmail: PLACEHOLDER_EMAIL,
-  authorRole: "team",
+  authorRole: "client",
   clientId,
 });
 

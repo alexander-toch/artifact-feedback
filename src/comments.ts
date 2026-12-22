@@ -10,11 +10,11 @@ import type { AppDeps } from "./app.ts";
 import { matches } from "./content.ts";
 import { exclusive } from "./exclusive.ts";
 import { Limiter } from "./limiter.ts";
-import { cleanName, GRANT_HEADER, MAX_COMMENT, MAX_URL, PLACEHOLDER_EMAIL } from "./shared.ts";
+import { cleanName, GRANT_HEADER, MAX_COMMENT, MAX_URL, PLACEHOLDER_EMAIL, plainText } from "./shared.ts";
 import { type Grant, verifyGrant } from "./tokens.ts";
 import { UploadError } from "./upload.ts";
 
-// Comments and replies of one artifact, which bounds the memory a list request can take.
+// Comments and replies by reviewers of one artifact, which bounds the memory a list request can take.
 export const MAX_COMMENTS_PER_ARTIFACT = 1000;
 // Unfinished list responses, which are what a client that does not read keeps in memory.
 const MAX_LISTS_PER_ARTIFACT = 4;
@@ -42,9 +42,6 @@ async function readBody(body: ReadableStream<Uint8Array>): Promise<Buffer | null
   }
   return Buffer.concat(chunks);
 }
-
-// Control characters take six bytes each in a response and mean nothing in a comment.
-const plainText = (text: string) => text.replaceAll("\r\n", "\n").replace(/[^\P{Cc}\t\n]/gu, "");
 
 // SitePing gets the value written out again, so what is cleaned and checked here is exactly what it reads.
 function parseBody(bytes: Buffer): { value: Record<string, unknown>; json: string } | null {
@@ -252,7 +249,7 @@ export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_I
       if (
         grant.write &&
         !refused &&
-        (await artifacts.countComments(grant.artifactId)) >= MAX_COMMENTS_PER_ARTIFACT &&
+        (await artifacts.countReviewerComments(grant.artifactId)) >= MAX_COMMENTS_PER_ARTIFACT &&
         !(
           typeof clientId === "string" &&
           (await artifacts.hasClientId(grant.artifactId, clientId, Object.hasOwn(value, "feedbackId")))

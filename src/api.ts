@@ -1,11 +1,23 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { finished, Readable } from "node:stream";
 import type { HttpBindings } from "@hono/node-server";
+import { isStoreNotFound } from "@siteping/adapter-prisma";
+import type { FeedbackStatus } from "@siteping/server";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppDeps } from "./app.ts";
-import { type ArtifactSummary, NotFound, Outdated, type StoredFile } from "./artifacts.ts";
+import {
+  type ArtifactSummary,
+  FEEDBACK_PER_PAGE,
+  type FeedbackRow,
+  isFeedbackFilter,
+  NotFound,
+  Outdated,
+  type ReplyRow,
+  type StoredFile,
+} from "./artifacts.ts";
 import { exclusive } from "./exclusive.ts";
+import { cleanName, MAX_COMMENT, MAX_NAME, PLACEHOLDER_EMAIL, plainText } from "./shared.ts";
 import { findWarnings, packTar, parseUpload, UploadError } from "./upload.ts";
 
 type Published = { slug: string; url: string; version: number; warnings: string[] };
@@ -18,16 +30,40 @@ type Listed = {
   createdAt: string;
   expiresAt: string | null;
 };
+type Reply = { id: string; author: string; team: boolean; message: string; createdAt: string };
+type FeedbackItem = {
+  id: string;
+  status: FeedbackStatus;
+  type: string;
+  version: number;
+  page: string;
+  author: string;
+  message: string;
+  element: { selector: string; tag: string; text: string; anchor: string | null } | null;
+  replies: Reply[];
+  createdAt: string;
+};
+type FeedbackPage = { items: FeedbackItem[]; total: number; nextPage: number | null };
 
 const DAY_MS = 86_400_000;
 const MAX_TITLE = 200;
 const MAX_DAYS = 3650;
 const TITLE_SEARCH_BYTES = 64 * 1024;
 const POSITIVE = /^[1-9]\d*$/;
+// Up to seven digits, because the offset has to fit into 32 bits.
+const PAGE = /^[1-9]\d{0,6}$/;
 const MAX_DRAIN_BYTES = 256 * 1024 * 1024;
 const BODY_IDLE_MS = 30_000;
 const SMALL_BODY_BYTES = 64 * 1024;
 const PATCH_HELP = `Send a JSON object with title (1 to ${MAX_TITLE} characters) and/or expireAfterDays (0 to ${MAX_DAYS}, or null)`;
+const REPLY_HELP = `Send a JSON object with message (1 to ${MAX_COMMENT} characters) and optionally author (at most ${MAX_NAME} characters)`;
+const STATUSES: FeedbackStatus[] = ["open", "in_progress", "resolved", "wont_fix"];
+const STATUS_HELP = `Send a JSON object with status: ${STATUSES.join(", ")}`;
+
+const smallBody = bodyLimit({
+  maxSize: SMALL_BODY_BYTES,
+  onError: (c) => c.json({ error: "The body is larger than 64 KB" }, 413),
+});
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
@@ -100,11 +136,20 @@ function discard(incoming: HttpBindings["incoming"], idleMs: number): Promise<vo
   });
 }
 
-function readPatch(body: unknown): { title?: string; expireAfterDays?: number | null } | null {
+// Null unless the body is a JSON object with at least one of these keys and no other.
+async function readObject(c: Context, keys: string[]): Promise<Record<string, unknown> | null> {
+  const body: unknown = await c.req.json().catch(() => null);
   if (typeof body !== "object" || body === null || Array.isArray(body)) return null;
-  const { title, expireAfterDays, ...unknown } = body as Record<string, unknown>;
-  if (Object.keys(unknown).length > 0 || Object.keys(body).length === 0) return null;
+  const sent = Object.keys(body);
+  return sent.length > 0 && sent.every((key) => keys.includes(key))
+    ? (body as Record<string, unknown>)
+    : null;
+}
 
+async function readPatch(c: Context): Promise<{ title?: string; expireAfterDays?: number | null } | null> {
+  const body = await readObject(c, ["title", "expireAfterDays"]);
+  if (!body) return null;
+  const { title, expireAfterDays } = body;
   const patch: { title?: string; expireAfterDays?: number | null } = {};
   if (title !== undefined) {
     if (typeof title !== "string") return null;
@@ -119,6 +164,46 @@ function readPatch(body: unknown): { title?: string; expireAfterDays?: number | 
   return patch;
 }
 
+async function readReply(c: Context): Promise<{ author: string; message: string } | null> {
+  const { author = "", message } = (await readObject(c, ["author", "message"])) ?? {};
+  if (typeof author !== "string" || typeof message !== "string") return null;
+  const text = plainText(message).trim();
+  if (!text || text.length > MAX_COMMENT || [...author.trim()].length > MAX_NAME) return null;
+  return { author: cleanName(author) || "Team", message: text };
+}
+
+const toReply = ({ id, authorName, authorRole, body, createdAt }: ReplyRow): Reply => ({
+  id,
+  author: authorName,
+  team: authorRole === "team",
+  message: body,
+  createdAt: createdAt.toISOString(),
+});
+
+function toItem(row: FeedbackRow): FeedbackItem {
+  const element = row.annotations[0];
+  return {
+    id: row.id,
+    status: row.status as FeedbackStatus,
+    type: row.type,
+    // The reviewer API stores the version as v3.
+    version: Number(row.urlPattern?.slice(1)),
+    page: row.url,
+    author: row.authorName,
+    message: row.message,
+    element: element
+      ? {
+          selector: element.cssSelector,
+          tag: element.elementTag,
+          text: element.textSnippet,
+          anchor: element.anchorKey,
+        }
+      : null,
+    replies: (row.comments ?? []).map(toReply),
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
 const fileName = (title: string) =>
   title
     .normalize("NFKD")
@@ -127,9 +212,11 @@ const fileName = (title: string) =>
     .slice(0, 80)
     .replace(/^[.-]+|(?<![.-])[.-]+$/g, "") || "artifact";
 
-export function apiRoutes({ config, artifacts, bodyIdleMs = BODY_IDLE_MS }: AppDeps): Hono {
+export function apiRoutes({ config, artifacts, comments, bodyIdleMs = BODY_IDLE_MS }: AppDeps): Hono {
   const api = new Hono();
   const token = digest(config.publishToken);
+  // SitePing types replies as optional, for stores without a table for them.
+  const threads = comments as Required<typeof comments>;
   // One upload can take about 150 MB, so the next one is not read until this one is stored.
   const oneUpload = exclusive();
   // One at a time, or the buffers of many refused uploads pile up faster than they are collected.
@@ -186,7 +273,7 @@ export function apiRoutes({ config, artifacts, bodyIdleMs = BODY_IDLE_MS }: AppD
   });
 
   api.onError((error, c) => {
-    if (error instanceof NotFound) return c.json({ error: "Not found" }, 404);
+    if (error instanceof NotFound || isStoreNotFound(error)) return c.json({ error: "Not found" }, 404);
     if (error instanceof Outdated) return c.json({ error: error.message, latest: error.latest }, 409);
     if (error instanceof UploadError) return c.json({ error: error.message }, error.status);
     if (!c.req.raw.signal.aborted) console.error(error);
@@ -243,20 +330,13 @@ export function apiRoutes({ config, artifacts, bodyIdleMs = BODY_IDLE_MS }: AppD
     return c.body(Readable.toWeb(source) as ReadableStream<Uint8Array<ArrayBuffer>>);
   });
 
-  api.patch(
-    "/artifacts/:slug",
-    bodyLimit({
-      maxSize: 64 * 1024,
-      onError: (c) => c.json({ error: "The body is larger than 64 KB" }, 413),
-    }),
-    async (c) => {
-      const slug = c.req.param("slug");
-      const patch = readPatch(await c.req.json().catch(() => null));
-      if (!patch) return c.json({ error: PATCH_HELP }, 400);
-      await artifacts.update(slug, patch);
-      return c.json(listed(await artifacts.get(slug)));
-    },
-  );
+  api.patch("/artifacts/:slug", smallBody, async (c) => {
+    const slug = c.req.param("slug");
+    const patch = await readPatch(c);
+    if (!patch) return c.json({ error: PATCH_HELP }, 400);
+    await artifacts.update(slug, patch);
+    return c.json(listed(await artifacts.get(slug)));
+  });
 
   api.post("/artifacts/:slug/link", async (c) => {
     const slug = await artifacts.replaceSlug(c.req.param("slug"));
@@ -265,6 +345,54 @@ export function apiRoutes({ config, artifacts, bodyIdleMs = BODY_IDLE_MS }: AppD
 
   api.delete("/artifacts/:slug", async (c) => {
     await artifacts.delete(c.req.param("slug"));
+    return c.body(null, 204);
+  });
+
+  api.get("/artifacts/:slug/feedback", async (c) => {
+    const status = c.req.query("status") ?? "open";
+    if (!isFeedbackFilter(status)) return c.json({ error: "status must be open, closed or all" }, 400);
+    const sent = c.req.query("page") ?? "1";
+    if (!PAGE.test(sent)) return c.json({ error: "page must be a whole number from 1" }, 400);
+    const page = Number(sent);
+    const { rows, total } = await artifacts.feedback(c.req.param("slug"), status, page);
+    const nextPage = page * FEEDBACK_PER_PAGE < total ? page + 1 : null;
+    return c.json({ items: rows.map(toItem), total, nextPage } satisfies FeedbackPage);
+  });
+
+  api.post("/feedback/:id/replies", smallBody, async (c) => {
+    const id = c.req.param("id");
+    const reply = await readReply(c);
+    if (!reply) return c.json({ error: REPLY_HELP }, 400);
+    const artifactId = await artifacts.artifactOf(id);
+    const stored = await threads.addComment(id, {
+      body: reply.message,
+      authorName: reply.author,
+      authorEmail: PLACEHOLDER_EMAIL,
+      authorRole: "team",
+      clientId: randomUUID(),
+    });
+    await artifacts.touch(artifactId);
+    return c.json(toReply(stored), 201);
+  });
+
+  api.patch("/feedback/:id", smallBody, async (c) => {
+    const sent = (await readObject(c, ["status"]))?.status;
+    const status = STATUSES.find((known) => known === sent);
+    if (!status) return c.json({ error: STATUS_HELP }, 400);
+    const update =
+      status === "resolved" || status === "wont_fix"
+        ? { status, resolvedAt: new Date() }
+        : { status, resolvedAt: null };
+    return c.json(toItem(await comments.updateFeedback(c.req.param("id"), update)));
+  });
+
+  api.delete("/feedback/:id", async (c) => {
+    await comments.deleteFeedback(c.req.param("id"));
+    return c.body(null, 204);
+  });
+
+  api.delete("/feedback/:id/replies/:replyId", async (c) => {
+    await threads.deleteComment(c.req.param("id"), c.req.param("replyId"));
     return c.body(null, 204);
   });
 
