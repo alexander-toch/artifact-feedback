@@ -50,8 +50,10 @@ form.addEventListener("submit", (event) => {
   location.hash = "#/done";
 });
 
-addEventListener("hashchange", () => {
-  openPage().querySelector("h1").focus();
+addEventListener("hashchange", ({ oldURL }) => {
+  const page = openPage();
+  if (!oldURL.includes("#")) return;
+  page.querySelector("h1").focus();
   scrollTo(0, 0);
 });
 
