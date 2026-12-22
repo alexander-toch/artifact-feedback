@@ -29,7 +29,9 @@
     "tar-stream": "3.3.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@biomejs/biome": "^2.6.11",
+    "@playwright/test": "1.66.1",
     "@siteping/adapter-kit": "0.2.1",
     "@siteping/widget": "0.12.7",
     "@types/node": "^22.20.8",

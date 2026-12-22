@@ -40,3 +40,7 @@ You need Docker. The secrets in `compose.yaml` are public examples, so keep this
 http://localhost:8080/skill.md is the skill that teaches a coding agent all of this.
 
 `docker compose down` stops the server and keeps the data. With `-v` it deletes the data too.
+
+## Development
+
+`npm test` runs the unit tests, and `npm run e2e` builds the image and tests it in Chromium, Firefox and WebKit, which `npx playwright install` downloads once.
