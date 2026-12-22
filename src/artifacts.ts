@@ -203,6 +203,13 @@ export class Artifacts {
     return Number(total);
   }
 
+  async hasClientId(id: string, clientId: string, reply: boolean): Promise<boolean> {
+    const found = reply
+      ? await this.#db.sitepingComment.count({ where: { clientId, feedback: { projectName: id } } })
+      : await this.#db.sitepingFeedback.count({ where: { clientId, projectName: id } });
+    return found > 0;
+  }
+
   async touch(id: string, at = new Date()): Promise<void> {
     await this.#touch(id, at);
   }

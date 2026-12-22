@@ -4,6 +4,8 @@ export type Locale = (typeof LOCALES)[number];
 export const PLACEHOLDER_EMAIL = "reviewer@artifact-feedback.invalid";
 export const GRANT_HEADER = "X-Artifact-Grant";
 export const MAX_NAME = 80;
+// Characters of a comment or reply, counted as the maxlength of a text field counts them.
+export const MAX_COMMENT = 2000;
 
 // The only window message. It brings a MessagePort, which carries everything below.
 export type FrameHello = { type: "af:ready"; grant: string };

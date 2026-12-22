@@ -1,16 +1,24 @@
+import type { ServerResponse } from "node:http";
+import type { Socket } from "node:net";
+import { finished } from "node:stream";
+import type { HttpBindings } from "@hono/node-server";
 import { createSitepingHandler } from "@siteping/server";
 import { type Context, Hono } from "hono";
 import { failWhenIdle } from "./api.ts";
 import type { AppDeps } from "./app.ts";
+import { exclusive } from "./exclusive.ts";
 import { Limiter } from "./limiter.ts";
-import { cleanName, GRANT_HEADER, PLACEHOLDER_EMAIL } from "./shared.ts";
+import { cleanName, GRANT_HEADER, MAX_COMMENT, PLACEHOLDER_EMAIL } from "./shared.ts";
 import { type Grant, verifyGrant } from "./tokens.ts";
 import { UploadError } from "./upload.ts";
 
 // Comments and replies of one artifact, which bounds the memory a list request can take.
-export const MAX_COMMENTS_PER_ARTIFACT = 2000;
-const MAX_BODY_BYTES = 256 * 1024;
+export const MAX_COMMENTS_PER_ARTIFACT = 1000;
+const MAX_LISTS = 10;
+const MAX_BODY_BYTES = 64 * 1024;
 const MAX_URL = 500;
+// A path, not another host: no second slash or backslash, nothing a browser would drop before reading it.
+const PAGE_PATH = /^\/(?![/\\])\P{Cc}*$/u;
 const WRITES_PER_MINUTE = 60;
 const BODY_IDLE_MS = 30_000;
 // Allowed for a write grant only; anything not named here is refused, the delete actions included.
@@ -18,30 +26,64 @@ const WRITES = new Set(["create", "update", "createComment"]);
 
 const reviewerName = (name: string) => cleanName(name) || "Guest";
 
-// Reads just past the limit and no further: SitePing then answers 413 itself.
-async function readText(body: ReadableStream<Uint8Array>): Promise<string> {
+// Null when the body is over the limit.
+async function readBody(body: ReadableStream<Uint8Array>): Promise<Buffer | null> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of body) {
-    chunks.push(chunk);
     size += chunk.length;
-    if (size > MAX_BODY_BYTES) break;
+    if (size > MAX_BODY_BYTES) return null;
+    chunks.push(chunk);
   }
-  return Buffer.concat(chunks).toString();
+  return Buffer.concat(chunks);
 }
 
-function badPageUrl(body: string): boolean {
+// SitePing gets the value written out again, so what is checked here is exactly what it reads.
+function parseBody(bytes: Buffer): { value: object; json: string } | null {
   try {
-    const url = JSON.parse(body)?.url;
-    // SitePing stores it trimmed.
-    return typeof url === "string" && !(url.trim().startsWith("/") && url.trim().length <= MAX_URL);
+    // TextDecoder, as SitePing: it drops a byte order mark.
+    const value = JSON.parse(new TextDecoder().decode(bytes));
+    return { value: Object(value), json: JSON.stringify(value) };
   } catch {
-    return false;
+    return null;
   }
 }
+
+// SitePing stores url and reply trimmed, and the message as it is.
+function problemWith({ url, message, body }: Record<string, unknown>): string | undefined {
+  if (typeof url === "string" && !(url.trim().length <= MAX_URL && PAGE_PATH.test(url.trim()))) {
+    return `url must be a path starting with / of at most ${MAX_URL} characters`;
+  }
+  const texts = [message, typeof body === "string" ? body.trim() : body];
+  if (texts.some((text) => typeof text === "string" && text.length > MAX_COMMENT)) {
+    return `A comment or reply has at most ${MAX_COMMENT} characters`;
+  }
+}
+
+// The socket too: before Node 24 a response queued behind another one never closes with the connection.
+export function whenSentOrClosed(socket: Socket, response: ServerResponse, done: () => void): void {
+  if (socket.destroyed) {
+    done();
+    return;
+  }
+  const end = () => {
+    socket.off("close", end);
+    socket.setMaxListeners(socket.getMaxListeners() - 1);
+    stop();
+    done();
+  };
+  const stop = finished(response, end);
+  socket.setMaxListeners(socket.getMaxListeners() + 1);
+  socket.once("close", end);
+}
+
+const bindings = (c: Context) => (c.env ?? {}) as Partial<HttpBindings>;
 
 export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_IDLE_MS }: AppDeps): Hono {
   const writes = new Limiter(WRITES_PER_MINUTE, 60_000);
+  // Unfinished list responses per artifact.
+  const lists = new Map<string, number>();
+  const oneList = exclusive();
   // Requests whose grant was checked, so that SitePing does not check it again.
   const grants = new WeakMap<Request, Grant>();
   const touch = (_: unknown, { principal }: { principal: Grant }) => artifacts.touch(principal.artifactId);
@@ -64,6 +106,8 @@ export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_I
       authorEmail: PLACEHOLDER_EMAIL,
       urlPattern: `v${principal.version}`,
       userAgent: "",
+      // The widget sends one; more would only make every list bigger.
+      annotations: input.annotations.slice(0, 1),
       screenshotDataUrl: null,
       screenshotRegion: null,
       diagnostics: null,
@@ -88,6 +132,12 @@ export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_I
     return Response.json({ error }, { status, headers });
   };
 
+  const tooMany = (request: Request, seconds: number) =>
+    refuse(request, 429, "Too many requests at once, try again shortly", {
+      "Retry-After": String(seconds),
+      "Access-Control-Expose-Headers": "X-Siteping-Protocol, Retry-After",
+    });
+
   const grantOf = async (c: Context) => {
     const grant = verifyGrant(config.secret, c.req.header(GRANT_HEADER) ?? "");
     if (!grant || !(await artifacts.isCurrent(grant.artifactId, grant.slug))) return null;
@@ -102,11 +152,37 @@ export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_I
     return refuse(c.req.raw, 500, "Internal server error");
   });
 
+  // A client that stops reading would keep the whole response in memory.
+  routes.use("/", async (c, next) => {
+    await next();
+    const { outgoing } = bindings(c);
+    outgoing?.setTimeout(bodyIdleMs, () => outgoing.destroy());
+  });
+
   routes.options("/", (c) => handler.OPTIONS(c.req.raw));
 
   routes.get("/", async (c) => {
-    await grantOf(c);
-    return handler.GET(c.req.raw);
+    const grant = await grantOf(c);
+    if (!grant) return handler.GET(c.req.raw);
+
+    const { incoming, outgoing } = bindings(c);
+    const id = grant.artifactId;
+    if ((lists.get(id) ?? 0) >= MAX_LISTS) return tooMany(c.req.raw, 1);
+    lists.set(id, (lists.get(id) ?? 0) + 1);
+    const release = () => {
+      const left = (lists.get(id) ?? 0) - 1;
+      if (left > 0) lists.set(id, left);
+      else lists.delete(id);
+    };
+    if (incoming && outgoing) whenSentOrClosed(incoming.socket, outgoing, release);
+
+    try {
+      // Nothing is built for a client that has left meanwhile.
+      return await oneList(async () => (incoming?.socket.destroyed ? c.body(null) : handler.GET(c.req.raw)));
+    } finally {
+      // Without a Node server there is no connection to wait for.
+      if (!outgoing) release();
+    }
   });
 
   routes.on(["POST", "PATCH", "DELETE"], "/", async (c) => {
@@ -115,35 +191,42 @@ export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_I
     // Without a grant the body stays unread and SitePing answers 401.
     if (!grant) return handler[method](c.req.raw);
 
-    if (!writes.hit(grant.artifactId)) {
-      return refuse(c.req.raw, 429, "Too many comments at once, try again shortly", {
-        "Retry-After": String(writes.retryAfter(grant.artifactId)),
-        "Access-Control-Expose-Headers": "X-Siteping-Protocol, Retry-After",
-      });
-    }
+    if (!writes.hit(grant.artifactId)) return tooMany(c.req.raw, writes.retryAfter(grant.artifactId));
 
-    let body: string;
+    let bytes: Buffer | null;
     try {
-      body = await readText(failWhenIdle(c.req.raw.body ?? new Blob().stream(), bodyIdleMs));
+      bytes = await readBody(failWhenIdle(c.req.raw.body ?? new Blob().stream(), bodyIdleMs));
     } catch (error) {
       if (!(error instanceof UploadError)) throw error;
       return refuse(c.req.raw, error.status, error.message);
     }
-    if (method === "POST" && badPageUrl(body)) {
-      return refuse(c.req.raw, 400, `url must be a path starting with / of at most ${MAX_URL} characters`);
+    if (!bytes) return refuse(c.req.raw, 413, "Request body too large");
+    const payload = parseBody(bytes);
+    if (!payload) return refuse(c.req.raw, 400, "Invalid JSON");
+    const { value, json } = payload;
+
+    if (method === "POST") {
+      const problem = problemWith(value as Record<string, unknown>);
+      if (problem) return refuse(c.req.raw, 400, problem);
+      // A replay adds nothing, so it is answered at the limit too. Parallel writes may overshoot a little.
+      const { clientId } = value as Record<string, unknown>;
+      if (
+        grant.write &&
+        (await artifacts.countComments(grant.artifactId)) >= MAX_COMMENTS_PER_ARTIFACT &&
+        !(
+          typeof clientId === "string" &&
+          (await artifacts.hasClientId(grant.artifactId, clientId, Object.hasOwn(value, "feedbackId")))
+        )
+      ) {
+        const limit = `This page has reached its limit of ${MAX_COMMENTS_PER_ARTIFACT} comments`;
+        return refuse(c.req.raw, 409, limit);
+      }
     }
 
-    // A POST adds a comment or a reply. Writes running at the same time may overshoot a little.
-    const creates = method === "POST" && grant.write;
-    if (creates && (await artifacts.countComments(grant.artifactId)) >= MAX_COMMENTS_PER_ARTIFACT) {
-      return refuse(
-        c.req.raw,
-        409,
-        `This page has reached its limit of ${MAX_COMMENTS_PER_ARTIFACT} comments`,
-      );
-    }
-
-    const request = new Request(c.req.url, { method, headers: c.req.raw.headers, body });
+    const headers = new Headers(c.req.raw.headers);
+    // It belongs to the body as it arrived.
+    headers.delete("content-length");
+    const request = new Request(c.req.url, { method, headers, body: json });
     grants.set(request, grant);
     return handler[method](request);
   });

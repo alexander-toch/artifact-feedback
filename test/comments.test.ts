@@ -1,10 +1,16 @@
+import { once } from "node:events";
+import type { Server, ServerResponse } from "node:http";
+import { type AddressInfo, connect, Socket } from "node:net";
+import { PassThrough } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
+import { serve } from "@hono/node-server";
 import { PrismaStore } from "@siteping/adapter-prisma";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { createApp } from "../src/app.ts";
 import { Artifacts, type StoredFile } from "../src/artifacts.ts";
-import { MAX_COMMENTS_PER_ARTIFACT } from "../src/comments.ts";
+import { MAX_COMMENTS_PER_ARTIFACT, whenSentOrClosed } from "../src/comments.ts";
 import { loadConfig } from "../src/config.ts";
-import { GRANT_HEADER, PLACEHOLDER_EMAIL } from "../src/shared.ts";
+import { GRANT_HEADER, MAX_COMMENT, PLACEHOLDER_EMAIL } from "../src/shared.ts";
 import { signGrant } from "../src/tokens.ts";
 import { testDb } from "./helpers.ts";
 
@@ -82,7 +88,8 @@ async function setup(bodyIdleMs?: number) {
   const config = loadConfig({ PUBLIC_URL, PUBLISH_TOKEN: "t".repeat(32), SECRET });
   const db = await testDb();
   const artifacts = new Artifacts(db);
-  const app = createApp({ config, artifacts, comments: new PrismaStore(db), bodyIdleMs });
+  const store = new PrismaStore(db);
+  const app = createApp({ config, artifacts, comments: store, bodyIdleMs });
 
   const artifact = async () => {
     const { id, slug } = await artifacts.create("T", FILES);
@@ -100,7 +107,12 @@ async function setup(bodyIdleMs?: number) {
         ...(body === undefined ? {} : { "content-type": "application/json" }),
         ...headers,
       },
-      body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+      body:
+        body === undefined
+          ? undefined
+          : typeof body === "string" || body instanceof Uint8Array
+            ? (body as BodyInit)
+            : JSON.stringify(body),
     });
 
   const get = (projectName: string, grant: string | null) =>
@@ -122,7 +134,7 @@ async function setup(bodyIdleMs?: number) {
 
   const rows = () => db.sitepingFeedback.findMany({ include: { comments: true, annotations: true } });
 
-  return { app, db, artifacts, artifact, send, get, list, create, rows };
+  return { app, db, store, artifacts, artifact, send, get, list, create, rows };
 }
 
 test("a write grant can create, list, reply, resolve and reopen", async () => {
@@ -291,7 +303,17 @@ test("what a reviewer claims about themselves is replaced", async () => {
 test("a page url must be a path of at most 500 characters", async () => {
   const { artifact, send, create, rows } = await setup();
   const a = await artifact();
-  for (const url of [`/${"a".repeat(500)}`, "https://evil.test/", "index.html", "javascript:alert(1)"]) {
+  const bad = [
+    `/${"a".repeat(500)}`,
+    "https://evil.test/",
+    "index.html",
+    "javascript:alert(1)",
+    "//evil.test/x",
+    "/\\evil.test/x",
+    // Browsers drop tabs and line breaks before they read the address.
+    "/\t/evil.test/x",
+  ];
+  for (const url of bad) {
     const res = await send("POST", a.grant(), feedback(a.id, { url }));
     expect(res.status, url).toBe(400);
     expect(res.headers.get("access-control-allow-origin")).toBe("null");
@@ -427,10 +449,10 @@ test("the 61st write within a minute for one artifact: 429", async () => {
   expect((await send("PATCH", a.grant(), patch)).status).toBe(200);
 });
 
-test("a body over 256 KB is refused with 413, with or without a Content-Length", async () => {
+test("a body over 64 KB is refused with 413, with or without a Content-Length", async () => {
   const { app, artifact, send, rows } = await setup();
   const a = await artifact();
-  const body = JSON.stringify(feedback(a.id, { padding: "x".repeat(256 * 1024) }));
+  const body = JSON.stringify(feedback(a.id, { padding: "x".repeat(64 * 1024) }));
   const chunked = () =>
     app.request("/api/siteping", {
       method: "POST",
@@ -476,45 +498,50 @@ test("an unexpected failure is a JSON 500 the widget can read", async () => {
   expect(log).toHaveBeenCalledOnce();
 });
 
-test("one artifact collects at most 2000 comments and replies through reviewers", async () => {
+// Rows the routes did not write, to get near the limits quickly.
+const seedRow = (projectName: string, clientId: string, message = "m") => ({
+  projectName,
+  type: "bug",
+  message,
+  url: "/index.html",
+  urlPattern: "v1",
+  viewport: "1x1",
+  userAgent: "",
+  authorName: "a",
+  authorEmail: PLACEHOLDER_EMAIL,
+  clientId,
+});
+const seedReply = (feedbackId: string, clientId: string) => ({
+  feedbackId,
+  body: "b",
+  authorName: "a",
+  authorEmail: PLACEHOLDER_EMAIL,
+  authorRole: "team",
+  clientId,
+});
+
+test("one artifact collects at most 1000 comments and replies through reviewers", async () => {
   const { db, artifact, send, list, create, rows } = await setup();
   const a = await artifact();
   const b = await artifact();
-  const row = (i: number) => ({
-    projectName: a.id,
-    type: "bug",
-    message: "m",
-    url: "/index.html",
-    urlPattern: "v1",
-    viewport: "1x1",
-    userAgent: "",
-    authorName: "a",
-    authorEmail: PLACEHOLDER_EMAIL,
-    clientId: `seed-${i}`,
+  await db.sitepingFeedback.createMany({
+    data: Array.from({ length: 500 }, (_, i) => seedRow(a.id, `seed-${i}`)),
   });
-  await db.sitepingFeedback.createMany({ data: Array.from({ length: 1000 }, (_, i) => row(i)) });
   const { id } = await db.sitepingFeedback.findFirstOrThrow();
   await db.sitepingComment.createMany({
-    data: Array.from({ length: 999 }, (_, i) => ({
-      feedbackId: id,
-      body: "b",
-      authorName: "a",
-      authorEmail: PLACEHOLDER_EMAIL,
-      authorRole: "team",
-      clientId: `reply-${i}`,
-    })),
+    data: Array.from({ length: 499 }, (_, i) => seedReply(id, `reply-${i}`)),
   });
-  expect(MAX_COMMENTS_PER_ARTIFACT).toBe(2000);
+  expect(MAX_COMMENTS_PER_ARTIFACT).toBe(1000);
   await create(a.id, a.grant());
 
   for (const body of [feedback(a.id), reply(a.id, id)]) {
     const res = await send("POST", a.grant(), body);
     expect(res.status).toBe(409);
     expect(res.headers.get("access-control-allow-origin")).toBe("null");
-    expect(await res.json()).toEqual({ error: expect.stringContaining("2000 comments") });
+    expect(await res.json()).toEqual({ error: expect.stringContaining("1000 comments") });
   }
   expect((await send("POST", a.grant(1, false), feedback(a.id))).status).toBe(403);
-  expect(await rows()).toHaveLength(1001);
+  expect(await rows()).toHaveLength(501);
 
   await list(a.id, a.grant());
   for (const status of ["resolved", "open"]) {
@@ -523,20 +550,263 @@ test("one artifact collects at most 2000 comments and replies through reviewers"
   await create(b.id, b.grant());
 });
 
-test("replies count towards the limit of 2000", async () => {
-  const { db, artifact, send, create } = await setup();
+test("a replay at the limit is answered, and says nothing about another artifact", async () => {
+  const { db, artifact, send, create, rows } = await setup();
   const a = await artifact();
-  const { id } = await create(a.id, a.grant());
-  await db.sitepingComment.createMany({
-    data: Array.from({ length: MAX_COMMENTS_PER_ARTIFACT - 2 }, (_, i) => ({
-      feedbackId: id,
-      body: "b",
-      authorName: "a",
-      authorEmail: PLACEHOLDER_EMAIL,
-      authorRole: "team",
-      clientId: `reply-${i}`,
-    })),
+  const b = await artifact();
+  const first = feedback(a.id);
+  const { id } = (await (await send("POST", a.grant(), first)).json()) as Thread;
+  const answer = reply(a.id, id);
+  await send("POST", a.grant(), answer);
+  const other = feedback(b.id);
+  const theirs = (await (await send("POST", b.grant(), other)).json()) as Thread;
+  const theirReply = reply(b.id, theirs.id);
+  await send("POST", b.grant(), theirReply);
+  await db.sitepingFeedback.createMany({
+    data: Array.from({ length: MAX_COMMENTS_PER_ARTIFACT - 2 }, (_, i) => seedRow(a.id, `seed-${i}`)),
   });
-  expect((await send("POST", a.grant(), reply(a.id, id))).status).toBe(201);
-  expect((await send("POST", a.grant(), reply(a.id, id))).status).toBe(409);
+  const before = await rows();
+
+  for (const body of [first, answer]) expect((await send("POST", a.grant(), body)).status).toBe(201);
+
+  const unknown = await (await send("POST", a.grant(), feedback(a.id))).text();
+  for (const body of [
+    feedback(a.id, { clientId: other.clientId }),
+    reply(a.id, id, { clientId: theirReply.clientId }),
+    // A clientId of this artifact, but of the other kind, would create something.
+    feedback(a.id, { clientId: answer.clientId }),
+    reply(a.id, id, { clientId: first.clientId }),
+  ]) {
+    const res = await send("POST", a.grant(), body);
+    expect(res.status).toBe(409);
+    expect(await res.text()).toBe(unknown);
+  }
+  expect(await rows()).toEqual(before);
+  await create(b.id, b.grant());
 });
+
+test("a comment or reply has at most 2000 characters", async () => {
+  const { artifact, send, create, rows } = await setup();
+  const a = await artifact();
+  expect(MAX_COMMENT).toBe(2000);
+  const { id } = await create(a.id, a.grant(), { message: "m".repeat(2000) });
+  expect((await send("POST", a.grant(), reply(a.id, id, { body: ` ${"b".repeat(2000)} ` }))).status).toBe(
+    201,
+  );
+
+  for (const body of [
+    feedback(a.id, { message: "m".repeat(2001) }),
+    reply(a.id, id, { body: "b".repeat(2001) }),
+  ]) {
+    const res = await send("POST", a.grant(), body);
+    expect(res.status).toBe(400);
+    expect(res.headers.get("access-control-allow-origin")).toBe("null");
+    expect(await res.json()).toEqual({ error: expect.stringContaining("2000 characters") });
+  }
+  expect(await rows()).toMatchObject([{ comments: [{}] }]);
+});
+
+test("only the first annotation of a comment is kept", async () => {
+  const { artifact, create, rows } = await setup();
+  const a = await artifact();
+  const [first] = feedback(a.id).annotations;
+  const second = { ...first, anchor: { ...first.anchor, cssSelector: "second" } };
+  await create(a.id, a.grant(), { annotations: [first, second, second] });
+  expect((await rows())[0].annotations).toMatchObject([{ cssSelector: "section > div" }]);
+});
+
+test("the url is checked on what SitePing reads, whatever the bytes", async () => {
+  const { artifact, send, rows } = await setup();
+  const a = await artifact();
+  const json = (url: string) => JSON.stringify(feedback(a.id, { url }));
+  const post = (body: string | Uint8Array) => send("POST", a.grant(), body);
+  // The url is written where the marker stands, byte for byte.
+  const withByte = (body: string) => Buffer.from(body.replace("@", "\u00ff"), "latin1");
+
+  const refused: (string | Uint8Array)[] = [
+    `\uFEFF${json("javascript:alert(1)")}`,
+    `\uFEFF${json("https://evil.test/")}`,
+    `\uFEFF\uFEFF${json("javascript:alert(1)")}`,
+    `${json("/ok").slice(0, -1)},"url":"https://evil.test/"}`,
+    withByte(json("@/index.html")),
+    withByte(`@${json("/ok")}`),
+    "{",
+    "",
+    `${"[".repeat(30_000)}${"]".repeat(30_000)}`,
+  ];
+  for (const body of refused) {
+    const res = await post(body);
+    expect(res.status).toBe(400);
+    expect(res.headers.get("access-control-allow-origin")).toBe("null");
+  }
+  expect(await rows()).toEqual([]);
+
+  const accepted = [
+    `\uFEFF${json("/bom")}`,
+    `${json("https://evil.test/").slice(0, -1)},"url":"/last-wins"}`,
+    withByte(json("/bad-byte-@")),
+  ];
+  for (const body of accepted) expect((await post(body)).status).toBe(201);
+  expect((await rows()).map((row) => row.url).sort()).toEqual(["/bad-byte-\uFFFD", "/bom", "/last-wins"]);
+});
+
+test("list responses are built one at a time", async () => {
+  const { store, artifact, get } = await setup();
+  const a = await artifact();
+  const b = await artifact();
+  let building = 0;
+  let most = 0;
+  const original = store.getFeedbacks.bind(store);
+  vi.spyOn(store, "getFeedbacks").mockImplementation(async (query) => {
+    most = Math.max(most, ++building);
+    await sleep(10);
+    building--;
+    return original(query);
+  });
+
+  const responses = await Promise.all([a, b, a, b, a].map((x) => get(x.id, x.grant())));
+  expect(responses.map((res) => res.status)).toEqual([200, 200, 200, 200, 200]);
+  expect(most).toBe(1);
+});
+
+test("a list that fails gives its place back", async () => {
+  const { store, artifact, get } = await setup();
+  const a = await artifact();
+  vi.spyOn(store, "getFeedbacks").mockRejectedValue(new Error("disk gone"));
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => void vi.restoreAllMocks());
+  for (let i = 0; i < 15; i++) expect((await get(a.id, a.grant())).status).toBe(500);
+});
+
+test("a place is given back once, also for a response that never ends", async () => {
+  const watch = () => {
+    const socket = new Socket();
+    // Silent, as Node 22 leaves a response that is queued behind another one.
+    const response = new PassThrough();
+    const done = vi.fn();
+    whenSentOrClosed(socket, response as unknown as ServerResponse, done);
+    return { socket, response, done };
+  };
+
+  const closed = watch();
+  closed.socket.emit("close");
+  expect(closed.done).toHaveBeenCalledOnce();
+
+  const sent = watch();
+  sent.response.resume().end();
+  await once(sent.response, "close");
+  sent.socket.emit("close");
+  expect(sent.done).toHaveBeenCalledOnce();
+  expect(sent.socket.listenerCount("close")).toBe(0);
+
+  const gone = new Socket().destroy();
+  const done = vi.fn();
+  whenSentOrClosed(gone, new PassThrough() as unknown as ServerResponse, done);
+  expect(done).toHaveBeenCalledOnce();
+});
+
+// Over real sockets, because only they know when a response has been sent.
+async function listening(bodyIdleMs?: number) {
+  const context = await setup(bodyIdleMs);
+  const server = serve({ fetch: context.app.fetch, port: 0, hostname: "127.0.0.1" }) as Server;
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+  const sockets: Socket[] = [];
+  onTestFinished(() => {
+    for (const socket of sockets) socket.destroy();
+    server.closeAllConnections();
+    server.close();
+  });
+
+  // Big enough that a client which does not read leaves the response unfinished.
+  const big = async () => {
+    const a = await context.artifact();
+    await context.db.sitepingFeedback.createMany({
+      data: Array.from({ length: 50 }, (_, i) => seedRow(a.id, `${a.id}-${i}`, "m".repeat(200_000))),
+    });
+    return a;
+  };
+  const request = (a: { id: string; grant: () => string }) =>
+    `GET /api/siteping?projectName=${a.id} HTTP/1.1\r\nHost: x\r\nOrigin: null\r\n${GRANT_HEADER}: ${a.grant()}\r\n\r\n`;
+  const open = async (bytes: string) => {
+    const socket = connect(port, "127.0.0.1");
+    sockets.push(socket);
+    socket.on("error", () => {});
+    await once(socket, "connect");
+    socket.write(bytes);
+    return socket;
+  };
+  // Reads the start of the answer and nothing more.
+  const unread = async (a: Parameters<typeof request>[0]) => {
+    const socket = await open(request(a));
+    const [head] = (await once(socket, "data")) as [Buffer];
+    socket.pause();
+    return { socket, head: head.toString() };
+  };
+  const status = async (a: Parameters<typeof request>[0]) => (await unread(a)).head.slice(9, 12);
+  const tenUnread = async (a: Parameters<typeof request>[0]) => {
+    const taken = await Promise.all(Array.from({ length: 10 }, () => unread(a)));
+    expect(taken.map((t) => t.head.slice(9, 12))).toEqual(Array(10).fill("200"));
+    return taken;
+  };
+
+  return { ...context, sockets, big, request, open, unread, status, tenUnread };
+}
+
+test("the 11th unfinished list of one artifact is 429, until a connection closes", async () => {
+  const { big, unread, status, tenUnread } = await listening();
+  const a = await big();
+  const b = await big();
+  const taken = await tenUnread(a);
+
+  const refused = await unread(a);
+  expect(refused.head).toMatch(/^HTTP\/1.1 429/);
+  expect(refused.head).toMatch(/retry-after: \d/i);
+  expect(refused.head).toMatch(/access-control-allow-origin: null/i);
+  expect(refused.head).toMatch(/access-control-expose-headers: .*Retry-After/i);
+  expect(await status(b)).toBe("200");
+
+  taken[0].socket.destroy();
+  await vi.waitFor(async () => expect(await status(a)).toBe("200"));
+});
+
+test("a list that has been sent gives its place back", async () => {
+  const { artifact, create, open, request } = await listening();
+  const a = await artifact();
+  await create(a.id, a.grant());
+  // Twenty on one connection that stays open, each read before the next is sent.
+  const socket = await open(request(a));
+  for (let i = 0; i < 20; i++) {
+    const [head] = (await once(socket, "data")) as [Buffer];
+    expect(head.toString()).toMatch(/^HTTP\/1.1 200/);
+    socket.write(request(a));
+  }
+});
+
+test("clients that give up early leave no place taken", async () => {
+  const { big, open, request, sockets, tenUnread } = await listening();
+  const a = await big();
+  await Promise.all(
+    Array.from({ length: 40 }, async (_, i) => {
+      const socket = await open(request(a));
+      await sleep(i % 8);
+      socket.destroy();
+    }),
+  );
+  // Also requests queued behind each other, whose responses never get the connection.
+  for (let i = 0; i < 3; i++) {
+    const socket = await open(request(a).repeat(10));
+    await once(socket, "data");
+    socket.destroy();
+  }
+  sockets.length = 0;
+  await sleep(300);
+  await tenUnread(a);
+}, 20_000);
+
+test("a response the client stops reading is closed, which gives its place back", async () => {
+  const { big, status, tenUnread } = await listening(200);
+  const a = await big();
+  await tenUnread(a);
+  await vi.waitFor(async () => expect(await status(a)).toBe("200"), { timeout: 3000, interval: 100 });
+}, 10_000);
