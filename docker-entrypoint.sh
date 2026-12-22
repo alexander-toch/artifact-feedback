@@ -1,27 +1,47 @@
 #!/bin/sh
 set -eu
+umask 0002
 
 fail() {
   printf '%s\n' "$1" >&2
   exit 1
+}
+quote() {
+  case $1 in
+    *[!A-Za-z0-9_./:-]*) printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")" ;;
+    *) printf %s "$1" ;;
+  esac
 }
 # The shell reacts only after a running migration, which would otherwise be left half done.
 trap 'exit 143' TERM INT
 
 data=${DATA_DIR:-/data}
 [ -d "$data" ] || fail "The data directory $data does not exist. Mount a volume there."
+data=$(cd "$data" && pwd)
+case $data in
+  *[#?]*) fail "DATA_DIR must not contain # or ?: $data" ;;
+esac
 for path in "$data" "$data"/artifacts.db*; do
   [ ! -e "$path" ] || [ -w "$path" ] ||
-    fail "$path is not writable for user $(id -u). Mount the volume read-write and give it to that user: chown -R $(id -u):$(id -g) $data"
+    fail "$path is not writable for user $(id -u). Mount the volume read-write and give it to that user: chown -R $(id -u):$(id -g) $(quote "$data")"
 done
+# SQLite would create it without write access for the group, and its other files copy the mode.
+[ -e "$data/artifacts.db" ] || : > "$data/artifacts.db"
 
-data=$(cd "$data" && pwd)
+export DATABASE_URL="file:$data/artifacts.db"
 # Only from the folder of the schema does Prisma see that it needs no query engine, which the image lacks.
-output=$(
-  cd prisma/sqlite
-  CHECKPOINT_DISABLE=1 DATABASE_URL="file:$data/artifacts.db" ../../node_modules/.bin/prisma migrate deploy 2>&1
-) || fail "$output
+output=$(cd prisma/sqlite && ../../node_modules/.bin/prisma migrate deploy 2>&1) || {
+  failed=$(printf %s "$output" | sed -n '/P3009/,$s/^The `\([^`]*\)` migration started .* failed$/\1/p')
+  [ -z "$failed" ] || output="$output
+
+The migration $failed failed at an earlier start. Restore a backup of $data from before the update.
+Without one, undo by hand what the migration has already changed. Then mark it as undone, in this image with the same volume:
+  docker run --rm -v VOLUME:$(quote "$data") --entrypoint sh IMAGE -c $(quote "cd prisma/sqlite && DATABASE_URL=$(quote "$DATABASE_URL") ../../node_modules/.bin/prisma migrate resolve --rolled-back $failed")
+and start again."
+  fail "$output
 
 The database in $data could not be migrated, so the server was not started."
+}
+unset DATABASE_URL
 
 exec node dist/server.js
