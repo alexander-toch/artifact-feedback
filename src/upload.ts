@@ -3,7 +3,7 @@ import { extname } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
-import { createGunzip, createGzip } from "node:zlib";
+import { createGunzip, createGzip, type Gunzip } from "node:zlib";
 import { extract, pack } from "tar-stream";
 import type { FileInfo, StoredFile } from "./artifacts.ts";
 
@@ -115,6 +115,48 @@ function limitPax(tar: ReturnType<typeof extract>): void {
   };
 }
 
+// Node's gunzip ends its output at a zero byte after the data, and a pipeline still writing to it then
+// fails. So it is fed by hand, and whatever it did not read must be zeros, as macOS tar pads with them.
+async function* gunzip(chunks: AsyncIterable<Buffer>): AsyncGenerator<Buffer> {
+  const inflate = createGunzip();
+  const feeding = feed(inflate, chunks);
+  feeding.catch((error) => inflate.destroy(error));
+  yield* inflate;
+  await feeding;
+}
+
+// The write callback may never come when the output ends or fails. Listeners are removed again, because
+// racing one long-lived promise would keep something for every chunk.
+const write = (inflate: Gunzip, chunk: Buffer) =>
+  new Promise<void>((resolve) => {
+    const done = () => {
+      inflate.off("end", done).off("close", done);
+      resolve();
+    };
+    inflate.on("end", done).on("close", done);
+    inflate.write(chunk, done);
+  });
+
+async function feed(inflate: Gunzip, chunks: AsyncIterable<Buffer>): Promise<void> {
+  let written = 0;
+  let padding = false;
+  for await (const chunk of chunks) {
+    let rest = chunk;
+    if (!padding) {
+      written += chunk.length;
+      await write(inflate, chunk);
+      const unread = written - inflate.bytesWritten;
+      if (unread === 0) continue;
+      padding = true;
+      rest = chunk.subarray(chunk.length - unread);
+    }
+    if (rest.some((byte) => byte !== 0)) {
+      throw new UploadError(422, "The body has other data after the end of the gzip data");
+    }
+  }
+  if (!padding) inflate.end();
+}
+
 async function unpack(body: ReadableStream<Uint8Array>, maxBytes: number): Promise<StoredFile[]> {
   const capped = (allowance: number) => {
     let size = 0;
@@ -132,7 +174,7 @@ async function unpack(body: ReadableStream<Uint8Array>, maxBytes: number): Promi
   const piping = pipeline(
     Readable.fromWeb(body as NodeReadableStream<Uint8Array>),
     capped(COMPRESSED_ALLOWANCE),
-    createGunzip(),
+    gunzip,
     capped(RAW_ALLOWANCE),
     tar,
   );
@@ -162,6 +204,8 @@ async function readEntries(tar: ReturnType<typeof extract>, maxBytes: number): P
     if (header.name.length > MAX_RAW_NAME) {
       throw new UploadError(422, `A path is longer than ${MAX_PATH} characters`);
     }
+    // tar-stream takes an unreadable size as null and then never ends the entry, skipped or not.
+    if (typeof header.size !== "number") throw new UploadError(422, "An entry has an unreadable size");
     const path = header.name.replace(/^(\.\/)+/, "").normalize("NFC");
     const segments = path.split("/");
     const junk = segments.some((s) => s === "__MACOSX" || s === ".DS_Store" || s.startsWith("._"));
@@ -183,7 +227,7 @@ async function readEntries(tar: ReturnType<typeof extract>, maxBytes: number): P
     if (seen.has(path)) throw new UploadError(422, `${shown} appears twice`);
     if (files.length === MAX_FILES) throw new UploadError(422, `More than ${MAX_FILES} files`);
 
-    const size = header.size ?? 0;
+    const { size } = header;
     total += size;
     // Checked before allocating: the declared size is not trustworthy.
     if (total > maxBytes) throw tooLarge(maxBytes);

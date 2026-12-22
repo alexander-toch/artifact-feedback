@@ -394,6 +394,153 @@ describe("tar archive", () => {
   });
 });
 
+// Sends exactly these pieces, so a test decides where the chunk borders are.
+const inPieces = (pieces: Uint8Array[]) => {
+  let next = 0;
+  return new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        if (next === pieces.length) return controller.close();
+        controller.enqueue(new Uint8Array(pieces[next++]));
+      },
+    },
+    { highWaterMark: 0 },
+  );
+};
+
+const cut = (bytes: Uint8Array, ...at: number[]) =>
+  [0, ...at, bytes.length].slice(1).map((end, i) => bytes.subarray([0, ...at][i], end));
+
+const unpackPieces = (pieces: Uint8Array[], maxBytes = LIMIT) =>
+  parseUpload("application/gzip", inPieces(pieces), maxBytes);
+
+// macOS tar fills up its last block with zero bytes when it writes to a pipe.
+describe("zero bytes after the gzip data", () => {
+  test.each([1, 2, 9, 511, 6885, 10_239, 40_000])(
+    "accepts %i of them, however they arrive",
+    async (count) => {
+      const gz = await targz([index]);
+      const bytes = Buffer.concat([gz, Buffer.alloc(count)]);
+      const borders = [1, gz.length - 4, gz.length, gz.length + 1, gz.length + count - 1].filter(
+        (at) => at < bytes.length,
+      );
+      for (const pieces of [
+        [bytes],
+        [gz, Buffer.alloc(count)],
+        cut(bytes, ...new Set(borders.sort((a, b) => a - b))),
+        ...borders.map((at) => cut(bytes, at)),
+      ]) {
+        expect(paths(await unpackPieces(pieces))).toEqual(["index.html"]);
+      }
+    },
+  );
+
+  test("accepts them after an archive of several gzip members", async () => {
+    const tar = await tarball([index, { name: "big", content: "x".repeat(100_000) }]);
+    const members = cut(tar, 700, 40_000).map((part) => gzipSync(part));
+    const bytes = Buffer.concat([...members, Buffer.alloc(3000)]);
+    const border = members[0].length;
+    for (const pieces of [[bytes], [...members, Buffer.alloc(3000)], cut(bytes, border, border + 1)]) {
+      expect(paths(await unpackPieces(pieces))).toEqual(["index.html", "big"]);
+    }
+  });
+
+  test("accepts a large piped archive whose output backs up", async () => {
+    const content = Buffer.alloc(900_000, "y");
+    const gz = await targz([index, { name: "a", content }]);
+    const files = await unpackPieces([Buffer.concat([gz, Buffer.alloc(8000)])]);
+    expect(files[1].data.length).toBe(content.length);
+  });
+
+  test.each([
+    ["junk", Buffer.from("junk")],
+    ["one byte", Buffer.from([1])],
+    ["half a gzip magic number", Buffer.from([0x1f])],
+    ["zeros and then junk", Buffer.concat([Buffer.alloc(100), Buffer.from("junk")])],
+    ["zeros and then one byte", Buffer.concat([Buffer.alloc(20_000), Buffer.from([1])])],
+    ["zeros and then another gzip member", Buffer.concat([Buffer.alloc(100), gzipSync("x")])],
+  ])("422 when %s follows the gzip data", async (_, tail) => {
+    const gz = await targz([index]);
+    const bytes = Buffer.concat([gz, tail]);
+    for (const pieces of [[bytes], [gz, tail], cut(bytes, gz.length + 1), cut(bytes, bytes.length - 1)]) {
+      await rejects(unpackPieces(pieces), 422);
+    }
+  });
+
+  test("count toward the limit for compressed input", async () => {
+    const block = Buffer.alloc(1024 * 1024);
+    const pieces = [await targz([index]), ...Array<Buffer>(11).fill(block)];
+    await rejects(unpackPieces(pieces, 1000), 413);
+  });
+});
+
+function repairChecksum(tar: Buffer, at: number) {
+  tar.fill(" ", at + 148, at + 156);
+  const sum = tar.subarray(at, at + 512).reduce((a, b) => a + b, 0);
+  tar.write(`${sum.toString(8).padStart(6, "0")}\0 `, at + 148);
+  return tar;
+}
+
+// A first byte like this makes tar-stream report the size as null and never end the entry.
+test.each(["index.html", "__MACOSX/x"])("422 when the size of %s cannot be read", async (name) => {
+  const tar = await tarball(
+    [{ name, content: "x".repeat(20) }, index].slice(0, name === "index.html" ? 1 : 2),
+  );
+  tar[124] = 0xee;
+  await rejects(parse("application/gzip", gzipSync(repairChecksum(tar, 0))), 422, /size/);
+});
+
+test("damaged and cut off archives are only ever accepted or refused with an UploadError", async () => {
+  // Seeded, so that a failing case stays the same from run to run.
+  let seed = 1;
+  const random = (below: number) => {
+    seed = (seed * 48_271) % 2_147_483_647;
+    return seed % below;
+  };
+  const tar = await tarball([
+    index,
+    { name: `long/${"n".repeat(150)}`, content: "x".repeat(900) },
+    { name: "p", content: "y", pax: { comment: "c".repeat(30), size: "1" } },
+    { name: "d/", type: "directory" },
+  ]);
+  const headerAt = [...Array(tar.length / 512).keys()]
+    .map((i) => i * 512)
+    .filter((at) => tar.toString("latin1", at + 257, at + 262) === "ustar");
+
+  const damaged = (bytes: Buffer) => {
+    const copy = Buffer.from(bytes);
+    for (let i = random(4); i >= 0; i--) copy[random(copy.length)] = random(256);
+    if (random(4) === 0) return copy.subarray(0, random(copy.length));
+    return copy;
+  };
+  // With a repaired checksum, the damage reaches what tar does with the fields.
+  const damagedHeader = () => {
+    const copy = Buffer.from(tar);
+    const at = headerAt[random(headerAt.length)];
+    const field = [0, 124, 156, 257, 345, 512][random(6)];
+    for (let i = random(8); i >= 0; i--) {
+      copy[at + field + random(12)] = [0, 32, 45, 48, 57, 103, 120, 128, 255, random(256)][random(10)];
+    }
+    return repairChecksum(copy, at);
+  };
+
+  const other: string[] = [];
+  for (let run = 0; run < 3000; run++) {
+    const gz = random(2)
+      ? gzipSync(damagedHeader())
+      : damaged(random(2) ? gzipSync(tar) : gzipSync(damaged(tar)));
+    const bytes = random(2) ? Buffer.concat([gz, Buffer.alloc(1 + random(10_240))]) : gz;
+    const borders = Array.from({ length: random(4) }, () => random(bytes.length + 1)).sort((a, b) => a - b);
+    try {
+      await unpackPieces(cut(bytes, ...borders));
+    } catch (error) {
+      const { name, message } = error as Error;
+      if (name !== "UploadError") other.push(`run ${run}: ${name} ${message}`);
+    }
+  }
+  expect(other).toEqual([]);
+}, 60_000);
+
 describe("findWarnings", () => {
   const html = (content: string, path = "index.html"): StoredFile => ({
     path,
