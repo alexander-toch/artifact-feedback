@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import type { Db } from "./db.ts";
 import { exclusive } from "./exclusive.ts";
+import type { Expirable } from "./expiry.ts";
 
 export type StoredFile = { path: string; contentType: string; data: Uint8Array };
 export type FileInfo = { path: string; contentType: string; hash: string; size: number };
@@ -194,6 +195,38 @@ export class Artifacts {
     });
   }
 
+  // Checked in the deleting transaction, which no comment or publish can slip into.
+  deleteIf(slug: string, due: (artifact: Expirable) => boolean): Promise<Expirable | null> {
+    return this.#exclusive(async () => {
+      const deleted = await this.#db.$transaction(
+        async (tx) => {
+          const artifact = await tx.artifact.findUnique({ where: { slug } });
+          if (!artifact || !due(artifact)) return null;
+          await tx.sitepingFeedback.deleteMany({ where: { projectName: artifact.id } });
+          await tx.artifact.delete({ where: { id: artifact.id } });
+          return artifact;
+        },
+        // Many versions of many files take longer than Prisma's 5 seconds.
+        { timeout: 60_000 },
+      );
+      // The artifact is gone either way, and the next sweep removes what stays behind.
+      if (deleted) await this.#removeUnusedContent().catch((error) => console.error(error));
+      return deleted;
+    });
+  }
+
+  // Under the lock, so the chunks of an upload in progress are never taken for leftovers.
+  sweep(): Promise<{ content: number; chunks: number; comments: number }> {
+    return this.#exclusive(async () => {
+      const comments = await this.#db.$executeRaw`
+        DELETE FROM SitepingFeedback WHERE projectName NOT IN (SELECT id FROM Artifact)`;
+      const content = await this.#removeUnusedContent();
+      const chunks = await this.#db.$executeRaw`
+        DELETE FROM BlobChunk WHERE hash NOT IN (SELECT hash FROM Blob)`;
+      return { content, chunks, comments };
+    });
+  }
+
   async isCurrent(id: string, slug: string): Promise<boolean> {
     return (await this.#db.artifact.count({ where: { id, slug } })) > 0;
   }
@@ -328,7 +361,7 @@ export class Artifacts {
     return rows;
   }
 
-  async #removeUnusedContent(): Promise<void> {
+  async #removeUnusedContent(): Promise<number> {
     const unused = await this.#db.blob.findMany({
       where: { files: { none: {} } },
       select: { hash: true },
@@ -340,5 +373,6 @@ export class Artifacts {
         this.#db.blobChunk.deleteMany({ where: { hash } }),
       ]);
     }
+    return unused.length;
   }
 }

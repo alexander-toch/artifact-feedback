@@ -17,6 +17,7 @@ import {
   type StoredFile,
 } from "./artifacts.ts";
 import { exclusive } from "./exclusive.ts";
+import { expiresAt } from "./expiry.ts";
 import {
   cleanName,
   MAX_COMMENT,
@@ -52,7 +53,6 @@ type FeedbackItem = {
 };
 type FeedbackPage = { items: FeedbackItem[]; total: number; nextPage: number | null };
 
-const DAY_MS = 86_400_000;
 const MAX_TITLE = 200;
 const MAX_DAYS = 3650;
 const TITLE_SEARCH_BYTES = 64 * 1024;
@@ -244,8 +244,7 @@ export function apiRoutes({ config, artifacts, comments, bodyIdleMs = BODY_IDLE_
   const link = (slug: string) => `${config.publicUrl}/a/${slug}`;
 
   const listed = (artifact: ArtifactSummary): Listed => {
-    const { slug, title, latest, openComments, createdAt, lastActivityAt } = artifact;
-    const days = artifact.expireAfterDays ?? config.expireAfterDays;
+    const { slug, title, latest, openComments, createdAt } = artifact;
     return {
       slug,
       url: link(slug),
@@ -253,7 +252,7 @@ export function apiRoutes({ config, artifacts, comments, bodyIdleMs = BODY_IDLE_
       latest,
       openComments,
       createdAt: createdAt.toISOString(),
-      expiresAt: days ? new Date(lastActivityAt.getTime() + days * DAY_MS).toISOString() : null,
+      expiresAt: expiresAt(artifact, config.expireAfterDays)?.toISOString() ?? null,
     };
   };
 
