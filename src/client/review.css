@@ -73,7 +73,7 @@ iframe:focus-visible {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  max-width: 25%;
+  max-width: 100%;
   color: var(--muted);
 }
 
@@ -101,6 +101,7 @@ iframe:focus-visible {
 }
 
 .bar .brand:not(:last-child) {
+  max-width: 25%;
   padding-right: 16px;
   border-right: 1px solid var(--line);
 }
