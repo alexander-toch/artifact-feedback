@@ -51,6 +51,13 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     return value;
   };
 
+  const publishToken = () => {
+    const value = key("PUBLISH_TOKEN");
+    // Node decodes headers as latin1, and a space would split the Authorization value.
+    if (/[^!-~]/.test(value)) problems.push("PUBLISH_TOKEN must be printable ASCII without spaces");
+    return value;
+  };
+
   const positiveInt = (name: string, max: number) => {
     const value = optional(name);
     if (value === undefined) return undefined;
@@ -97,7 +104,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
 
   const config: Config = {
     publicUrl: publicUrl(),
-    publishToken: key("PUBLISH_TOKEN"),
+    publishToken: publishToken(),
     secret: key("SECRET"),
     reviewPassword: untrimmed("REVIEW_PASSWORD", env.REVIEW_PASSWORD ?? "") || undefined,
     dataDir: optional("DATA_DIR") ?? "/data",

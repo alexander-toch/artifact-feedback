@@ -3,7 +3,7 @@ import { apiRoutes } from "./api.ts";
 import type { Artifacts } from "./artifacts.ts";
 import type { Config } from "./config.ts";
 
-export type AppDeps = { config: Config; artifacts: Artifacts };
+export type AppDeps = { config: Config; artifacts: Artifacts; bodyIdleMs?: number };
 
 export function createApp(deps: AppDeps): Hono {
   const app = new Hono();

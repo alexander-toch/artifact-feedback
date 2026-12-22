@@ -25,6 +25,8 @@ const MAX_DAYS = 3650;
 const TITLE_SEARCH_BYTES = 64 * 1024;
 const POSITIVE = /^[1-9]\d*$/;
 const MAX_DRAIN_BYTES = 256 * 1024 * 1024;
+const BODY_IDLE_MS = 30_000;
+const SMALL_BODY_BYTES = 64 * 1024;
 const PATCH_HELP = `Send a JSON object with title (1 to ${MAX_TITLE} characters) and/or expireAfterDays (0 to ${MAX_DAYS}, or null)`;
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -54,16 +56,45 @@ function htmlTitle(files: StoredFile[]): string {
   return Array.from(title).slice(0, MAX_TITLE).join("").trim();
 }
 
-function discard(incoming: HttpBindings["incoming"]): Promise<void> {
+// The clock runs only while a chunk is awaited, so a slow consumer does not count against the client.
+function failWhenIdle(body: ReadableStream<Uint8Array>, idleMs: number): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  let idle: NodeJS.Timeout | undefined;
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const message = `No data arrived for ${idleMs / 1000} seconds`;
+        idle = setTimeout(() => controller.error(new UploadError(408, message)), idleMs);
+        try {
+          const { done, value } = await reader.read();
+          if (done) controller.close();
+          else controller.enqueue(value);
+        } finally {
+          clearTimeout(idle);
+        }
+      },
+      cancel: () => clearTimeout(idle),
+    },
+    { highWaterMark: 0 },
+  );
+}
+
+function discard(incoming: HttpBindings["incoming"], idleMs: number): Promise<void> {
   return new Promise((resolve) => {
     let size = 0;
+    const end = () => {
+      clearTimeout(idle);
+      resolve();
+    };
+    const idle = setTimeout(end, idleMs);
     // Also called for a client that is already gone.
-    finished(incoming, () => resolve());
+    finished(incoming, end);
     // The web stream adapter's listener copies every chunk and pauses after it.
     incoming.removeAllListeners("data");
     incoming.on("data", (chunk: Buffer) => {
+      idle.refresh();
       size += chunk.length;
-      if (size > MAX_DRAIN_BYTES) resolve();
+      if (size > MAX_DRAIN_BYTES) end();
     });
     incoming.resume();
   });
@@ -96,7 +127,7 @@ const fileName = (title: string) =>
     .slice(0, 80)
     .replace(/^[.-]+|(?<![.-])[.-]+$/g, "") || "artifact";
 
-export function apiRoutes({ config, artifacts }: AppDeps): Hono {
+export function apiRoutes({ config, artifacts, bodyIdleMs = BODY_IDLE_MS }: AppDeps): Hono {
   const api = new Hono();
   const token = digest(config.publishToken);
   // One upload can take about 150 MB, so the next one is not read until this one is stored.
@@ -108,7 +139,12 @@ export function apiRoutes({ config, artifacts }: AppDeps): Hono {
   const readRefusedBody: MiddlewareHandler = async (c, next) => {
     await next();
     const incoming = (c.env as Partial<HttpBindings> | undefined)?.incoming;
-    if (c.res.status >= 400 && incoming && !incoming.readableEnded) await oneDiscard(() => discard(incoming));
+    // After a 408 the client has stopped sending, so there is nothing to wait for.
+    if (c.res.status < 400 || c.res.status === 408 || !incoming || incoming.readableEnded) return;
+    const drain = () => discard(incoming, bodyIdleMs);
+    // A body that has arrived, or is small, costs no more memory than its connection already holds.
+    const small = incoming.complete || Number(incoming.headers["content-length"]) <= SMALL_BODY_BYTES;
+    await (small ? drain() : oneDiscard(drain));
   };
 
   const link = (slug: string) => `${config.publicUrl}/a/${slug}`;
@@ -133,7 +169,7 @@ export function apiRoutes({ config, artifacts }: AppDeps): Hono {
       if (c.req.raw.signal.aborted) throw new Error("The client gave up while waiting");
       const files = await parseUpload(
         c.req.header("content-type") ?? "",
-        c.req.raw.body ?? new Blob().stream(),
+        failWhenIdle(c.req.raw.body ?? new Blob().stream(), bodyIdleMs),
         config.maxUploadBytes,
       );
       const { slug, version } = await store(files);
@@ -191,6 +227,8 @@ export function apiRoutes({ config, artifacts }: AppDeps): Hono {
     if (!artifact.versions.some((version) => version.number === number)) throw new NotFound();
 
     const files = await artifacts.files(artifact.id, number);
+    // Empty when the artifact was deleted after get().
+    if (files.length === 0) throw new NotFound();
     const single = files.length === 1 && files[0].path === "index.html";
     const name = `${fileName(artifact.title)}-v${number}.${single ? "html" : "tar.gz"}`;
     c.header("Content-Type", single ? files[0].contentType : "application/gzip");

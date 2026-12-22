@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { request, type Server } from "node:http";
+import { type IncomingMessage, request, type Server, type ServerResponse } from "node:http";
 import { type AddressInfo, connect } from "node:net";
 import { buffer, text } from "node:stream/consumers";
-import { setTimeout as sleep } from "node:timers/promises";
+import { setImmediate, setTimeout as sleep } from "node:timers/promises";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { serve } from "@hono/node-server";
 import { extract, pack } from "tar-stream";
@@ -19,7 +19,7 @@ const DAY = 86_400_000;
 const auth = { authorization: `Bearer ${TOKEN}` };
 const HTML = "<!doctype html><title>From the page</title><p>Grüße</p>";
 
-async function setup(env: Record<string, string> = {}) {
+async function setup(env: Record<string, string> = {}, bodyIdleMs?: number) {
   const config = loadConfig({
     PUBLIC_URL: BASE,
     PUBLISH_TOKEN: TOKEN,
@@ -29,7 +29,7 @@ async function setup(env: Record<string, string> = {}) {
   });
   const db = await testDb();
   const artifacts = new Artifacts(db);
-  const app = createApp({ config, artifacts });
+  const app = createApp({ config, artifacts, bodyIdleMs });
 
   const call = async (method: string, path: string, body?: BodyInit, headers: Record<string, string> = {}) =>
     app.request(path, { method, body, headers: { ...auth, ...headers } });
@@ -145,7 +145,7 @@ describe("publishing", () => {
   });
 
   test("a missing title falls back to the HTML <title>, then 'Untitled'", async () => {
-    const { create, titles } = await setup();
+    const { create, list } = await setup();
     const cases = [
       [HTML, "From the page"],
       ['<TITLE lang="en">\n  Two\n  lines </TITLE >', "Two lines"],
@@ -159,9 +159,7 @@ describe("publishing", () => {
     ];
     for (const [body, title] of cases) {
       const { slug } = await create("?title=", body);
-      expect((await titles())[0], title).toBe(title);
-      expect(slug).toBeTruthy();
-      await sleep(2);
+      expect((await list()).find((artifact) => artifact.slug === slug)?.title, title).toBe(title);
     }
   });
 
@@ -262,6 +260,19 @@ describe("downloading", () => {
     const { slug } = await create("", await folder({ "index.html": "a", "b.css": "b" }), "application/gzip");
     const res = await call("GET", `/api/artifacts/${slug}/versions/latest`);
     expect(res.headers.get("content-type")).toBe("application/gzip");
+  });
+
+  test("a delete while the download starts is a 404, not an empty archive", async () => {
+    const { create, call, artifacts } = await setup();
+    const { slug } = await create();
+    const files = artifacts.files.bind(artifacts);
+    vi.spyOn(artifacts, "files").mockImplementationOnce(async (id, version) => {
+      await artifacts.delete(slug);
+      return files(id, version);
+    });
+    const res = await call("GET", `/api/artifacts/${slug}/versions/latest`);
+    expect(res.status).toBe(404);
+    expect(await errorOf(res)).toBe("Not found");
   });
 
   test("anything but latest or an existing version is 404", async () => {
@@ -417,8 +428,8 @@ describe("errors", () => {
 });
 
 describe("over a real connection", () => {
-  async function listen(env?: Record<string, string>) {
-    const context = await setup(env);
+  async function listen(env?: Record<string, string>, bodyIdleMs?: number) {
+    const context = await setup(env, bodyIdleMs);
     const server = serve({ fetch: context.app.fetch, port: 0, hostname: "127.0.0.1" }) as Server;
     await once(server, "listening");
     onTestFinished(() => {
@@ -431,20 +442,40 @@ describe("over a real connection", () => {
         method: "POST",
         body,
         headers: { ...auth, "content-type": type },
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(4000),
       });
     // Sends the headers and part of the body, and leaves the rest to the test.
-    const partial = (part: string, length: number, headers: Record<string, string> = auth) => {
-      const req = request(`${origin}/api/artifacts`, {
+    const partial = (
+      part: string | Buffer,
+      length: number,
+      { headers = auth as Record<string, string>, type = "text/html", path = "/api/artifacts" } = {},
+    ) => {
+      const req = request(`${origin}${path}`, {
         method: "POST",
-        headers: { ...headers, "content-type": "text/html", "content-length": length },
+        headers: { ...headers, "content-type": type, "content-length": length },
       });
       req.on("error", () => {});
       req.write(part);
-      const status = new Promise<number>((resolve) => {
-        req.on("response", (res) => resolve(res.resume().statusCode as number));
+      const answer = new Promise<{ status: number; body: string }>((resolve) => {
+        req.on("response", async (res) =>
+          resolve({ status: res.statusCode as number, body: await text(res) }),
+        );
       });
-      return { req, status };
+      return { req, answer };
+    };
+    // Call before sending: the server's side of the next request, once it is queued or being read.
+    const nextRequest = async () => {
+      const [incoming, outgoing] = (await once(server, "request")) as [IncomingMessage, ServerResponse];
+      await setImmediate();
+      return { incoming, outgoing };
+    };
+    // Sends a partial request and waits until the server reads its body, so it holds the lock.
+    const hold = async (...args: Parameters<typeof partial>) => {
+      const arrived = nextRequest();
+      const sent = partial(...args);
+      const { incoming } = await arrived;
+      await vi.waitFor(() => expect(incoming.readableDidRead).toBe(true));
+      return sent;
     };
     // Like Python's http.client: reads nothing until the whole body is written.
     const sendAllThenRead = (body: Buffer | string, type: string, path = "/api/artifacts") =>
@@ -464,10 +495,10 @@ describe("over a real connection", () => {
           });
         });
       });
-    return { ...context, origin, post, partial, sendAllThenRead };
+    return { ...context, origin, post, partial, nextRequest, hold, sendAllThenRead };
   }
 
-  const huge = 100 * 1024 * 1024;
+  const huge = 8 * 1024 * 1024;
   const oversized: [string, string, () => Promise<Buffer<ArrayBuffer>>][] = [
     ["text/html", "one file", async () => Buffer.alloc(huge, "x")],
     [
@@ -501,40 +532,103 @@ describe("over a real connection", () => {
     expect((await post(HTML)).status).toBe(201);
   });
 
-  test("a stalled refused upload holds up no other upload, and no other answer once gone", async () => {
-    const { partial, post, sendAllThenRead } = await listen();
-    const stalled = partial("x".repeat(2 * 1024 * 1024), 10 * 1024 * 1024);
-    await sleep(100);
+  test("a refused upload whose client leaves holds up no other upload or refusal", async () => {
+    const { hold, post, nextRequest, sendAllThenRead } = await listen();
+    const stalled = await hold("x".repeat(2 * 1024 * 1024), 10 * 1024 * 1024);
     expect((await post(HTML)).status).toBe(201);
 
-    let answered = false;
-    const next = sendAllThenRead("x".repeat(huge), "text/plain").finally(() => {
-      answered = true;
-    });
-    await sleep(100);
-    expect(answered).toBe(false);
+    const arrived = nextRequest();
+    const next = sendAllThenRead("x".repeat(huge), "text/plain");
+    await arrived;
     stalled.req.destroy();
     expect(await next).toMatchObject({ status: 415 });
   });
 
+  test("a small refusal does not wait behind another client's stalled one", async () => {
+    // The default idle timeout is far longer than this test, so only skipping the queue answers in time.
+    const { hold, partial, sendAllThenRead } = await listen();
+    await hold("x", 10 * 1024 * 1024, { type: "text/plain" });
+    const path = "/api/artifacts/x/versions";
+    expect(await sendAllThenRead("abc", "text/html", path)).toMatchObject({ status: 400 });
+    const unfinished = partial("a", 3, { path });
+    await sleep(50);
+    unfinished.req.end("bc");
+    expect(await unfinished.answer).toMatchObject({ status: 400 });
+  });
+
+  test.each([
+    ["text/html", async () => Buffer.from("<p>")],
+    ["application/gzip", async () => Buffer.from(await folder({ "index.html": "a" })).subarray(0, 20)],
+  ])("a stalled %s upload gets 408, and the queued one succeeds", async (type, part) => {
+    const { hold, post, list } = await listen({}, 300);
+    const stalled = await hold(await part(), 100_000, { type });
+    const queued = post(HTML);
+    const answer = await stalled.answer;
+    expect(answer.status).toBe(408);
+    expect(JSON.parse(answer.body)).toEqual({ error: expect.stringMatching(/No data/) });
+    expect((await queued).status).toBe(201);
+    expect(await list()).toHaveLength(1);
+  });
+
+  test("a stalled refused body is given up, and the next refusal is answered", async () => {
+    const { hold, sendAllThenRead } = await listen({}, 300);
+    const stalled = await hold("x", 10 * 1024 * 1024, { type: "text/plain" });
+    const next = sendAllThenRead("x".repeat(huge), "text/plain");
+    expect(await stalled.answer).toMatchObject({ status: 415 });
+    expect(await next).toMatchObject({ status: 415 });
+  });
+
+  test.each([
+    ["text/html", 201],
+    ["text/plain", 415],
+  ])("a slow %s client that keeps sending is not cut off", async (type, status) => {
+    const { partial } = await listen({}, 500);
+    const slow = partial("<p>", 24, { type });
+    let answered = false;
+    slow.answer.then(() => {
+      answered = true;
+    });
+    for (let i = 0; i < 7; i++) {
+      await sleep(100);
+      expect(answered).toBe(false);
+      slow.req.write("abc");
+    }
+    expect(await slow.answer).toMatchObject({ status });
+  });
+
+  test("no idle timer outlives its request", async () => {
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    onTestFinished(() => timers.mockRestore());
+    const { post, sendAllThenRead } = await listen({}, 600_000);
+    const big = Buffer.alloc(2 * 1024 * 1024, "x");
+    await post(HTML);
+    await post(big);
+    await post(Buffer.from(await folder({ "index.html": randomBytes(big.length) })), "application/gzip");
+    await post("x", "application/gzip");
+    await post("x", "text/plain");
+    await sendAllThenRead(big, "text/plain");
+
+    const idle = timers.mock.results
+      .filter((_, i) => timers.mock.calls[i][1] === 600_000)
+      .map((result) => result.value as { _destroyed: boolean });
+    expect(idle.length).toBeGreaterThan(5);
+    await vi.waitFor(() => expect(idle.filter((timer) => !timer._destroyed)).toEqual([]));
+  });
+
   test("rejects a missing token without waiting for the body", async () => {
     const { partial } = await listen();
-    const { status } = partial("<p>", 1000, {});
-    expect(await status).toBe(401);
+    const { answer } = partial("<p>", 1000, { headers: {} });
+    expect(await answer).toMatchObject({ status: 401 });
   });
 
   test("a client that disconnects while sending releases the next upload", async () => {
-    const { partial, post, titles } = await listen();
+    const { hold, post, nextRequest, titles } = await listen();
     const log = vi.spyOn(console, "error");
     onTestFinished(() => log.mockRestore());
-    const stuck = partial("<title>Stuck</title>", 1000);
-    await sleep(100);
-    let done = false;
-    const next = post(HTML).finally(() => {
-      done = true;
-    });
-    await sleep(100);
-    expect(done).toBe(false);
+    const stuck = await hold("<title>Stuck</title>", 1000);
+    const arrived = nextRequest();
+    const next = post(HTML);
+    expect((await arrived).incoming.readableDidRead).toBe(false);
 
     stuck.req.destroy();
     expect((await next).status).toBe(201);
@@ -546,19 +640,22 @@ describe("over a real connection", () => {
     ["half sent", 1000],
     ["fully sent", 20],
   ])("a client that disconnects while waiting, body %s, holds up nothing", async (_, length) => {
-    const { partial, post, titles } = await listen();
+    const { hold, partial, post, nextRequest, titles } = await listen();
     const log = vi.spyOn(console, "error");
     onTestFinished(() => log.mockRestore());
-    const first = partial("<title>First</title>", 24);
-    await sleep(100);
+    const first = await hold("<title>First</title>", 24);
+    const arrived = nextRequest();
     const gone = partial("<title>Gone!</title>", length);
-    await sleep(100);
+    const { outgoing } = await arrived;
+    const closed = once(outgoing, "close");
     gone.req.destroy();
-    await sleep(100);
+    await closed;
+    const lastArrived = nextRequest();
     const last = post("<title>Last</title>");
+    await lastArrived;
 
     first.req.end("<p>!");
-    expect(await first.status).toBe(201);
+    expect(await first.answer).toMatchObject({ status: 201 });
     expect((await last).status).toBe(201);
     expect(await titles()).toEqual(["Last", "First"]);
     expect(log).not.toHaveBeenCalled();

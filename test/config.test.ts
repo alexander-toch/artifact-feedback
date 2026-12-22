@@ -61,6 +61,19 @@ test("never echoes secret values", () => {
 });
 
 test.each([
+  ["non-ASCII", "é".repeat(32)],
+  ["a space", `${"t".repeat(16)} ${"t".repeat(16)}`],
+  ["a control character", `${"t".repeat(16)}\u007f${"t".repeat(16)}`],
+])("rejects a PUBLISH_TOKEN with %s, which a header cannot carry", (_, token) => {
+  expect(() => loadConfig({ ...base, PUBLISH_TOKEN: token })).toThrow(/PUBLISH_TOKEN.*printable ASCII/);
+});
+
+test("accepts every printable ASCII character in PUBLISH_TOKEN", () => {
+  const token = String.fromCharCode(...Array.from({ length: 94 }, (_, i) => 0x21 + i));
+  expect(loadConfig({ ...base, PUBLISH_TOKEN: token }).publishToken).toBe(token);
+});
+
+test.each([
   ["PUBLISH_TOKEN", "short"],
   ["SECRET", "short"],
   ["PUBLIC_URL", "ftp://x"],

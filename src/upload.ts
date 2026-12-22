@@ -9,8 +9,8 @@ import type { FileInfo, StoredFile } from "./artifacts.ts";
 
 export class UploadError extends Error {
   override name = "UploadError";
-  status: 413 | 415 | 422;
-  constructor(status: 413 | 415 | 422, message: string, options?: ErrorOptions) {
+  status: 408 | 413 | 415 | 422;
+  constructor(status: 408 | 413 | 415 | 422, message: string, options?: ErrorOptions) {
     super(message, options);
     this.status = status;
   }
