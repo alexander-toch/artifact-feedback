@@ -286,6 +286,14 @@ dialog p {
   border-color: var(--error);
 }
 
+@media (width < 1100px) {
+  .bar .brand:not(:last-child) img + span {
+    position: absolute;
+    width: 1px;
+    clip-path: inset(50%);
+  }
+}
+
 @media (width < 720px) {
   .bar {
     gap: 0 12px;
@@ -303,12 +311,6 @@ dialog p {
 
   .brand img {
     max-width: 72px;
-  }
-
-  .bar .brand:not(:last-child) img + span {
-    position: absolute;
-    width: 1px;
-    clip-path: inset(50%);
   }
 
   .versions .long {
