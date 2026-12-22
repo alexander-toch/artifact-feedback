@@ -29,7 +29,7 @@ test("stays usable after a failed commit", async () => {
     await tx.version.create({ data: { artifactId: "nope", number: 1 } });
   });
   await expect(failing).rejects.toThrow();
-  await db.$transaction([db.artifact.create({ data: { slug: "a", title: "A" } })]);
+  await db.$transaction((tx) => tx.artifact.create({ data: { slug: "a", title: "A" } }));
   expect(await db.version.count()).toBe(0);
   expect(await db.artifact.count()).toBe(1);
 });
@@ -42,6 +42,6 @@ test("stays usable after SQLite ended a transaction by itself", async () => {
   });
   await expect(failing).rejects.toThrow("disk full");
   expect(await db.artifact.count()).toBe(0);
-  await db.$transaction([db.artifact.create({ data: { slug: "a", title: "A" } })]);
+  await db.$transaction((tx) => tx.artifact.create({ data: { slug: "a", title: "A" } }));
   expect(await db.artifact.count()).toBe(1);
 });
