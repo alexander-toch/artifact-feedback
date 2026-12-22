@@ -19,7 +19,7 @@ try {
 
 const db = await openDb(config.dataDir);
 const artifacts = new Artifacts(db);
-const app = createApp({ config, artifacts, comments: new PrismaStore(db) });
+const app = createApp({ config, db, artifacts, comments: new PrismaStore(db) });
 let stopExpiry = async () => {};
 
 const server = serve({ fetch: app.fetch, port: config.port }, ({ port }) => {

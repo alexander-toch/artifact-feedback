@@ -5,19 +5,35 @@ import type { Artifacts } from "./artifacts.ts";
 import { commentRoutes } from "./comments.ts";
 import type { Config } from "./config.ts";
 import { contentRoutes } from "./content.ts";
+import type { Db } from "./db.ts";
 import { publicRoutes } from "./public.ts";
 import { reviewRoutes } from "./review.ts";
 
 export type AppDeps = {
   config: Config;
+  db: Pick<Db, "$queryRaw">;
   artifacts: Artifacts;
   comments: SitepingStore;
   bodyIdleMs?: number;
 };
 
+const HEALTH_TIMEOUT_MS = 2000;
+
 export function createApp(deps: AppDeps): Hono {
   const app = new Hono();
-  app.get("/healthz", (c) => c.json({ ok: true }));
+  app.get("/healthz", async (c) => {
+    const timeout = new Promise<never>((_, fail) => {
+      const error = new Error(`The database did not answer within ${HEALTH_TIMEOUT_MS} ms`);
+      setTimeout(fail, HEALTH_TIMEOUT_MS, error).unref();
+    });
+    try {
+      await Promise.race([deps.db.$queryRaw`SELECT 1`, timeout]);
+      return c.json({ ok: true });
+    } catch (error) {
+      console.error("Health check failed", error);
+      return c.json({ ok: false }, 503);
+    }
+  });
   app.route("/", publicRoutes(deps));
   app.route("/", reviewRoutes(deps));
   app.route("/", contentRoutes(deps));

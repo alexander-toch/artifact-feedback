@@ -47,7 +47,7 @@ async function setup(files: StoredFile[] = FILES, publicUrl = PUBLIC_URL) {
   });
   const db = await testDb();
   const artifacts = new Artifacts(db);
-  const app = createApp({ config, artifacts, comments: new PrismaStore(db) });
+  const app = createApp({ config, db, artifacts, comments: new PrismaStore(db) });
 
   const publish = async (contents: StoredFile[]) => {
     const { id, slug } = await artifacts.create("T", contents);

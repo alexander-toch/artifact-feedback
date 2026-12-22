@@ -89,7 +89,7 @@ async function setup(bodyIdleMs?: number) {
   const db = await testDb();
   const artifacts = new Artifacts(db);
   const store = new PrismaStore(db);
-  const app = createApp({ config, artifacts, comments: store, bodyIdleMs });
+  const app = createApp({ config, db, artifacts, comments: store, bodyIdleMs });
 
   const artifact = async () => {
     const { id, slug } = await artifacts.create("T", FILES);

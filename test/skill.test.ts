@@ -23,7 +23,7 @@ const blocks = [...skill.matchAll(/^```bash\n(.*?)^```/gms)].map(([, block]) => 
 async function app(env: Record<string, string> = {}) {
   const config = loadConfig({ PUBLIC_URL: BASE, PUBLISH_TOKEN: TOKEN, SECRET, ...env });
   const db = await testDb();
-  return createApp({ config, artifacts: new Artifacts(db), comments: new PrismaStore(db) });
+  return createApp({ config, db, artifacts: new Artifacts(db), comments: new PrismaStore(db) });
 }
 
 test("GET /skill.md: no token needed, text/markdown, contains publicUrl and no secrets", async () => {

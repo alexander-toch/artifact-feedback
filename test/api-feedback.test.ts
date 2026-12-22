@@ -25,7 +25,7 @@ async function setup() {
   });
   const db = await testDb();
   const artifacts = new Artifacts(db);
-  const app = createApp({ config, artifacts, comments: new PrismaStore(db) });
+  const app = createApp({ config, db, artifacts, comments: new PrismaStore(db) });
 
   const call = (method: string, path: string, body?: unknown, token = TOKEN) =>
     app.request(path, {

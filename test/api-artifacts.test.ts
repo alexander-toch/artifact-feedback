@@ -30,7 +30,7 @@ async function setup(env: Record<string, string> = {}, bodyIdleMs?: number) {
   });
   const db = await testDb();
   const artifacts = new Artifacts(db);
-  const app = createApp({ config, artifacts, comments: new PrismaStore(db), bodyIdleMs });
+  const app = createApp({ config, db, artifacts, comments: new PrismaStore(db), bodyIdleMs });
 
   const call = async (method: string, path: string, body?: BodyInit, headers: Record<string, string> = {}) =>
     app.request(path, { method, body, headers: { ...auth, ...headers } });
