@@ -17,7 +17,14 @@ import {
   type StoredFile,
 } from "./artifacts.ts";
 import { exclusive } from "./exclusive.ts";
-import { cleanName, MAX_COMMENT, MAX_NAME, PLACEHOLDER_EMAIL, plainText } from "./shared.ts";
+import {
+  cleanName,
+  MAX_COMMENT,
+  MAX_COMMENTS_PER_ARTIFACT,
+  MAX_NAME,
+  PLACEHOLDER_EMAIL,
+  plainText,
+} from "./shared.ts";
 import { findWarnings, packTar, parseUpload, UploadError } from "./upload.ts";
 
 type Published = { slug: string; url: string; version: number; warnings: string[] };
@@ -364,6 +371,10 @@ export function apiRoutes({ config, artifacts, comments, bodyIdleMs = BODY_IDLE_
     const reply = await readReply(c);
     if (!reply) return c.json({ error: REPLY_HELP }, 400);
     const artifactId = await artifacts.artifactOf(id);
+    if ((await artifacts.countComments(artifactId)).team >= MAX_COMMENTS_PER_ARTIFACT) {
+      const error = `This artifact has reached its limit of ${MAX_COMMENTS_PER_ARTIFACT} team replies`;
+      return c.json({ error }, 409);
+    }
     const stored = await threads.addComment(id, {
       body: reply.message,
       authorName: reply.author,

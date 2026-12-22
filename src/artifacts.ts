@@ -262,12 +262,15 @@ export class Artifacts {
     return row.projectName;
   }
 
-  async countReviewerComments(id: string): Promise<number> {
-    const [{ total }] = await this.#db.$queryRaw<[{ total: bigint }]>`
-      SELECT (SELECT COUNT(*) FROM SitepingFeedback WHERE projectName = ${id})
-        + (SELECT COUNT(*) FROM SitepingComment c JOIN SitepingFeedback f ON f.id = c.feedbackId
-           WHERE f.projectName = ${id} AND c.authorRole <> 'team') AS total`;
-    return Number(total);
+  // Replies by reviewers count together with their comments.
+  async countComments(id: string): Promise<{ reviewers: number; team: number }> {
+    const [{ comments, replies, team }] = await this.#db.$queryRaw<
+      [{ comments: bigint; replies: bigint; team: bigint }]
+    >`
+      SELECT (SELECT COUNT(*) FROM SitepingFeedback WHERE projectName = ${id}) AS comments,
+        COUNT(*) AS replies, COUNT(CASE WHEN c.authorRole = 'team' THEN 1 END) AS team
+      FROM SitepingComment c JOIN SitepingFeedback f ON f.id = c.feedbackId WHERE f.projectName = ${id}`;
+    return { reviewers: Number(comments) + Number(replies) - Number(team), team: Number(team) };
   }
 
   async hasClientId(id: string, clientId: string, reply: boolean): Promise<boolean> {

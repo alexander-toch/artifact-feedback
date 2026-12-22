@@ -8,9 +8,9 @@ import { PrismaStore } from "@siteping/adapter-prisma";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { createApp } from "../src/app.ts";
 import { Artifacts, type StoredFile } from "../src/artifacts.ts";
-import { MAX_COMMENTS_PER_ARTIFACT, whenSentOrClosed } from "../src/comments.ts";
+import { whenSentOrClosed } from "../src/comments.ts";
 import { loadConfig } from "../src/config.ts";
-import { GRANT_HEADER, MAX_COMMENT, PLACEHOLDER_EMAIL } from "../src/shared.ts";
+import { GRANT_HEADER, MAX_COMMENT, MAX_COMMENTS_PER_ARTIFACT, PLACEHOLDER_EMAIL } from "../src/shared.ts";
 import { signGrant } from "../src/tokens.ts";
 import { testDb } from "./helpers.ts";
 

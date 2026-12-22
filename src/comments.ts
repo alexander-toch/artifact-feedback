@@ -10,12 +10,18 @@ import type { AppDeps } from "./app.ts";
 import { matches } from "./content.ts";
 import { exclusive } from "./exclusive.ts";
 import { Limiter } from "./limiter.ts";
-import { cleanName, GRANT_HEADER, MAX_COMMENT, MAX_URL, PLACEHOLDER_EMAIL, plainText } from "./shared.ts";
+import {
+  cleanName,
+  GRANT_HEADER,
+  MAX_COMMENT,
+  MAX_COMMENTS_PER_ARTIFACT,
+  MAX_URL,
+  PLACEHOLDER_EMAIL,
+  plainText,
+} from "./shared.ts";
 import { type Grant, verifyGrant } from "./tokens.ts";
 import { UploadError } from "./upload.ts";
 
-// Comments and replies by reviewers of one artifact, which bounds the memory a list request can take.
-export const MAX_COMMENTS_PER_ARTIFACT = 1000;
 // Unfinished list responses, which are what a client that does not read keeps in memory.
 const MAX_LISTS_PER_ARTIFACT = 4;
 const MAX_LISTS = 8;
@@ -249,7 +255,7 @@ export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_I
       if (
         grant.write &&
         !refused &&
-        (await artifacts.countReviewerComments(grant.artifactId)) >= MAX_COMMENTS_PER_ARTIFACT &&
+        (await artifacts.countComments(grant.artifactId)).reviewers >= MAX_COMMENTS_PER_ARTIFACT &&
         !(
           typeof clientId === "string" &&
           (await artifacts.hasClientId(grant.artifactId, clientId, Object.hasOwn(value, "feedbackId")))

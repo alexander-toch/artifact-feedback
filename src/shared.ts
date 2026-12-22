@@ -6,6 +6,8 @@ export const GRANT_HEADER = "X-Artifact-Grant";
 export const MAX_NAME = 80;
 // Characters of a comment or reply, counted as the maxlength of a text field counts them.
 export const MAX_COMMENT = 2000;
+// Counted once for reviewers and once for the team, which bounds the memory a list request can take.
+export const MAX_COMMENTS_PER_ARTIFACT = 1000;
 // Characters of the page a comment belongs to.
 export const MAX_URL = 500;
 export const DEFAULT_COLOR = "#2563eb";

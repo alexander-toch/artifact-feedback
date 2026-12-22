@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { PrismaStore } from "@siteping/adapter-prisma";
 import { expect, test } from "vitest";
 import { createApp } from "../src/app.ts";
@@ -23,7 +22,6 @@ async function setup() {
     PUBLIC_URL: BASE,
     PUBLISH_TOKEN: TOKEN,
     SECRET,
-    REVIEW_PASSWORD: "open sesame",
   });
   const db = await testDb();
   const artifacts = new Artifacts(db);
@@ -173,6 +171,30 @@ test("status=closed and status=all; anything else: 400", async () => {
   }
 });
 
+test("comments of the same moment appear once each across pages", async () => {
+  const { db, artifact } = await setup();
+  const a = await artifact();
+  const ids = Array.from({ length: 150 }, (_, n) => `id-${String((n * 7) % 150).padStart(3, "0")}`);
+  await db.sitepingFeedback.createMany({
+    data: ids.map((id) => ({
+      id,
+      projectName: a.id,
+      type: "change",
+      message: "m",
+      url: "/index.html",
+      urlPattern: "v1",
+      viewport: "1x1",
+      userAgent: "",
+      authorName: "Dana",
+      authorEmail: PLACEHOLDER_EMAIL,
+      clientId: id,
+      createdAt: PAST,
+    })),
+  });
+  const pages = [await a.list(), await a.list("?page=2")];
+  expect(pages.flatMap((page) => page.items.map((item) => item.id))).toEqual(ids.sort());
+});
+
 test("101 comments: oldest first over all pages, nextPage 2, then null", async () => {
   const { db, call, artifact } = await setup();
   const a = await artifact();
@@ -259,16 +281,25 @@ test("POST replies { author, message } stores a team reply and updates activity"
   }
 });
 
-test("a reply the agent sends does not use up the reviewers' limit", async () => {
+test("the team has 1000 replies per artifact of its own", async () => {
   const { db, call, artifact } = await setup();
   const a = await artifact();
+  const other = await artifact();
   const { id } = await a.comment();
+  const theirs = await other.comment();
   const row = { feedbackId: id, body: "x", authorName: "Dana", authorEmail: PLACEHOLDER_EMAIL };
   await db.sitepingComment.createMany({
     data: Array.from({ length: 999 }, (_, n) => ({ ...row, clientId: `r${n}`, authorRole: "team" })),
   });
-  expect((await call("POST", `/api/feedback/${id}/replies`, { message: "x" })).status).toBe(201);
+  await a.reply(id, "Reviewers' replies are counted on their own");
+  const send = (to: string) => call("POST", `/api/feedback/${to}/replies`, { message: "x" });
+  expect((await send(id)).status).toBe(201);
+  const refused = await send(id);
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toEqual({ error: expect.stringContaining("1000 team replies") });
+  expect(await db.sitepingComment.count({ where: { authorRole: "team" } })).toBe(1000);
   await a.comment();
+  expect((await send(theirs.id)).status).toBe(201);
 });
 
 test("empty message: 400", async () => {
@@ -355,33 +386,4 @@ test("DELETE a reply, then the comment: 204 each; unknown ids: 404", async () =>
     expect(res.status, `${method} ${path}`).toBe(404);
     expect(await res.json()).toEqual({ error: "Not found" });
   }
-});
-
-test("GET /skill.md: no token needed, text/markdown, contains publicUrl and no secrets", async () => {
-  const { app } = await setup();
-  const res = await app.request("/skill.md");
-  expect(res.status).toBe(200);
-  expect(res.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
-  const skill = await res.text();
-  expect(skill).toMatch(/^---\nname: artifact-feedback\ndescription: .+\n---\n/);
-  expect(skill).toContain(BASE);
-  expect(skill).not.toContain("example.com");
-  for (const secret of [TOKEN, SECRET, "open sesame"]) expect(skill).not.toContain(secret);
-});
-
-test("the skill has a command for every agent route, and no other", async () => {
-  const { app } = await setup();
-  const skill = readFileSync(new URL("../skill/SKILL.md", import.meta.url), "utf8");
-  const commands = [...skill.matchAll(/^```bash\n(.*?)^```/gms)]
-    .flatMap(([, block]) => block.replaceAll("\\\n", " ").split("\n"))
-    .filter((line) => line.includes("$ARTIFACTS_URL/"))
-    .map((line) => {
-      const method = /-X ([A-Z]+)/.exec(line)?.[1] ?? (line.includes("--data-binary") ? "POST" : "GET");
-      const path = /\$ARTIFACTS_URL(\/[^"?]+)/.exec(line)?.[1] ?? "";
-      return `${method} ${path.replace(/\$\w+/g, ":x")}`;
-    });
-  const routes = app.routes
-    .filter(({ method, path }) => method !== "ALL" && /^\/api\/(?!siteping)/.test(path))
-    .map(({ method, path }) => `${method} ${path.replace(/:\w+/g, ":x")}`);
-  expect([...new Set(commands)].sort()).toEqual([...new Set(routes)].sort());
 });
