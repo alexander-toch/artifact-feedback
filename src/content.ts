@@ -34,7 +34,7 @@ function singleRange(header: string, size: number): [number, number] | null | un
   return [start, first && last ? Math.min(Number(last), size - 1) : size - 1];
 }
 
-const matches = (ifNoneMatch: string, etag: string) =>
+export const matches = (ifNoneMatch: string, etag: string) =>
   ifNoneMatch.split(",").some((tag) => [etag, "*"].includes(tag.trim().replace(/^W\//, "")));
 
 function stream(artifacts: Artifacts, file: FileInfo, start: number, end: number, tail: string) {

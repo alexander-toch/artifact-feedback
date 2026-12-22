@@ -710,6 +710,74 @@ test("the url is checked on what SitePing reads, whatever the bytes", async () =
   expect((await rows()).map((row) => row.url).sort()).toEqual(["/bad-byte-\uFFFD", "/bom", "/last-wins"]);
 });
 
+test("an unchanged list is answered with 304, any change with the new one", async () => {
+  const { app, artifact, send, create } = await setup();
+  const a = await artifact();
+  const { id } = await create(a.id, a.grant());
+  const get = (headers: Record<string, string> = {}, grant = a.grant(), projectName = a.id) =>
+    app.request(`/api/siteping?projectName=${projectName}`, {
+      headers: { origin: "null", [GRANT_HEADER]: grant, ...headers },
+    });
+
+  const first = await get();
+  const tag = first.headers.get("etag") ?? "";
+  expect(tag).toMatch(/^"[^"]+"$/);
+  expect(await first.json()).toMatchObject({ total: 1, feedbacks: [{ id }] });
+  // A proxy that compresses makes the tag a weak one.
+  for (const sent of [tag, `W/${tag}`]) {
+    const same = await get({ "If-None-Match": sent });
+    expect(same.status).toBe(304);
+    expect(await same.text()).toBe("");
+    for (const res of [first, same]) {
+      expect(res.headers.get("etag")).toBe(tag);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(res.headers.get("access-control-allow-origin")).toBe("null");
+      expect(res.headers.get("access-control-expose-headers")).toBe("X-Siteping-Protocol, ETag");
+    }
+  }
+
+  // Another version sees another text, a read grant other permissions.
+  for (const grant of [a.grant(2), a.grant(1, false)]) {
+    expect((await get({ "If-None-Match": tag }, grant)).status).toBe(200);
+  }
+  await send("POST", a.grant(), reply(a.id, id));
+  const changed = await get({ "If-None-Match": tag });
+  expect(changed.status).toBe(200);
+  expect(changed.headers.get("etag")).not.toBe(tag);
+});
+
+test("a 304 needs the same access as the list", async () => {
+  const { app, artifacts, artifact, get } = await setup();
+  const a = await artifact();
+  const b = await artifact();
+  const tag = (await get(a.id, a.grant())).headers.get("etag") ?? "";
+  const status = async (grant: string) =>
+    (
+      await app.request(`/api/siteping?projectName=${a.id}&limit=20&url=%2Findex.html`, {
+        headers: { origin: "null", [GRANT_HEADER]: grant, "If-None-Match": tag },
+      })
+    ).status;
+  const grant = a.grant();
+  expect(await status(grant)).toBe(304);
+  expect(await status(b.grant())).toBe(403);
+  expect(await status(a.grant(1, true, new Date(Date.now() - 3 * DAY)))).toBe(401);
+  await artifacts.replaceSlug(a.slug);
+  expect(await status(grant)).toBe(401);
+});
+
+test("the preflight allows If-None-Match", async () => {
+  const { app } = await setup();
+  const res = await app.request("/api/siteping", {
+    method: "OPTIONS",
+    headers: {
+      origin: "null",
+      "access-control-request-method": "GET",
+      "access-control-request-headers": "if-none-match,x-artifact-grant",
+    },
+  });
+  expect(res.headers.get("access-control-allow-headers")?.toLowerCase()).toContain("if-none-match");
+});
+
 test("list responses are built one at a time", async () => {
   const { store, artifact, get } = await setup();
   const a = await artifact();
@@ -859,6 +927,22 @@ test("a list that has been sent gives its place back", async () => {
     socket.write(request(a));
   }
 });
+
+test("an unchanged list takes no place, even while its answer waits behind an unread one", async () => {
+  const { app, big, artifact, open, request, status } = await listening();
+  const [a, b] = [await big(), await artifact()];
+  const res = await app.request(`/api/siteping?projectName=${b.id}`, {
+    headers: { origin: "null", [GRANT_HEADER]: b.grant() },
+  });
+  const unchanged = request(b).replace(/\r\n$/, `If-None-Match: ${res.headers.get("etag")}\r\n\r\n`);
+  for (let i = 0; i < 2; i++) {
+    const socket = await open(request(a) + unchanged.repeat(4));
+    await once(socket, "data");
+    socket.pause();
+  }
+  await sleep(300);
+  expect(await status(b)).toBe("200");
+}, 10_000);
 
 test("clients that give up early leave no place taken", async () => {
   const { big, open, request, sockets, hold } = await listening();

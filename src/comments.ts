@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { finished } from "node:stream";
@@ -6,6 +7,7 @@ import { createSitepingHandler } from "@siteping/server";
 import { type Context, Hono } from "hono";
 import { failWhenIdle } from "./api.ts";
 import type { AppDeps } from "./app.ts";
+import { matches } from "./content.ts";
 import { exclusive } from "./exclusive.ts";
 import { Limiter } from "./limiter.ts";
 import { cleanName, GRANT_HEADER, MAX_COMMENT, MAX_URL, PLACEHOLDER_EMAIL } from "./shared.ts";
@@ -90,6 +92,17 @@ export function whenSentOrClosed(socket: Socket, response: ServerResponse, done:
   const stop = finished(response, end);
   socket.setMaxListeners(socket.getMaxListeners() + 1);
   socket.once("close", end);
+}
+
+async function withTag(request: Request, response: Response): Promise<Response> {
+  if (response.status !== 200) return response;
+  const body = await response.arrayBuffer();
+  const etag = `"${createHash("sha256").update(new Uint8Array(body)).digest("base64url")}"`;
+  const headers = new Headers(response.headers);
+  headers.set("ETag", etag);
+  headers.append("Access-Control-Expose-Headers", "ETag");
+  const unchanged = matches(request.headers.get("if-none-match") ?? "", etag);
+  return new Response(unchanged ? null : body, { status: unchanged ? 304 : 200, headers });
 }
 
 const bindings = (c: Context) => (c.env ?? {}) as Partial<HttpBindings>;
@@ -185,7 +198,10 @@ export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_I
     if ((lists.get(id) ?? 0) >= MAX_LISTS_PER_ARTIFACT || allLists >= MAX_LISTS) return tooMany(c.req.raw, 1);
     lists.set(id, (lists.get(id) ?? 0) + 1);
     allLists++;
+    let held = true;
     const release = () => {
+      if (!held) return;
+      held = false;
       allLists--;
       const left = (lists.get(id) ?? 0) - 1;
       if (left > 0) lists.set(id, left);
@@ -195,7 +211,11 @@ export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_I
 
     try {
       // Nothing is built for a client that has left meanwhile.
-      return await oneList(async () => (incoming?.socket.destroyed ? c.body(null) : handler.GET(c.req.raw)));
+      const response = await oneList(async () =>
+        incoming?.socket.destroyed ? c.body(null) : withTag(c.req.raw, await handler.GET(c.req.raw)),
+      );
+      if (response.status === 304) release();
+      return response;
     } finally {
       // Without a Node server there is no connection to wait for.
       if (!outgoing) release();
