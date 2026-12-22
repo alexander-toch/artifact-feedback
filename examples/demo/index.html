@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Saltmoss checkout</title>
+    <link rel="icon" href="assets/mug.svg">
+    <link rel="stylesheet" href="assets/style.css">
+    <script src="assets/checkout.js" defer></script>
+  </head>
+  <body>
+    <header class="site-header" data-feedback-anchor="header">
+      <a class="wordmark" href="#/bag">Saltmoss</a>
+      <nav aria-label="Order steps">
+        <ol class="steps">
+          <li><a href="#/bag">Bag</a></li>
+          <li><a href="#/checkout" aria-current="step">Checkout</a></li>
+          <li><span>Done</span></li>
+        </ol>
+      </nav>
+    </header>
+
+    <main>
+      <section class="page narrow" data-route="#/bag" aria-labelledby="bag-title" hidden>
+        <h1 id="bag-title" tabindex="-1">Your bag</h1>
+        <ul class="bag" data-feedback-anchor="bag-items">
+          <li data-item="mug" data-price="2800">
+            <img src="assets/mug.svg" alt="" width="104" height="104">
+            <div>
+              <h2>Tide mug</h2>
+              <p class="quiet">Moss glaze, 300 ml</p>
+            </div>
+            <fieldset class="stepper" aria-label="Quantity of Tide mug">
+              <button type="button" data-step="-1" aria-label="One less">&minus;</button>
+              <output>2</output>
+              <button type="button" data-step="1" aria-label="One more">+</button>
+            </fieldset>
+            <strong data-line="mug">€56.00</strong>
+          </li>
+          <li data-item="bowl" data-price="3400">
+            <img src="assets/bowl.svg" alt="" width="104" height="104">
+            <div>
+              <h2>Low bowl</h2>
+              <p class="quiet">Salt glaze, 22 cm</p>
+            </div>
+            <fieldset class="stepper" aria-label="Quantity of Low bowl">
+              <button type="button" data-step="-1" aria-label="One less">&minus;</button>
+              <output>1</output>
+              <button type="button" data-step="1" aria-label="One more">+</button>
+            </fieldset>
+            <strong data-line="bowl">€34.00</strong>
+          </li>
+          <li data-item="vase" data-price="4200">
+            <img src="assets/vase.svg" alt="" width="104" height="104">
+            <div>
+              <h2>Stem vase</h2>
+              <p class="quiet">Ochre glaze, 18 cm</p>
+            </div>
+            <fieldset class="stepper" aria-label="Quantity of Stem vase">
+              <button type="button" data-step="-1" aria-label="One less">&minus;</button>
+              <output>1</output>
+              <button type="button" data-step="1" aria-label="One more">+</button>
+            </fieldset>
+            <strong data-line="vase">€42.00</strong>
+          </li>
+        </ul>
+        <div class="bag-total" data-feedback-anchor="bag-total">
+          <p>Subtotal <strong data-sum="subtotal">€132.00</strong></p>
+          <a class="button" href="#/checkout">Go to checkout</a>
+        </div>
+      </section>
+
+      <div class="page columns" data-route="#/checkout">
+        <form id="checkout">
+          <h1 tabindex="-1">Checkout</h1>
+
+          <section data-feedback-anchor="contact" aria-labelledby="contact-title">
+            <h2 id="contact-title">Contact</h2>
+            <div class="fields">
+              <label>Email <input type="email" name="email" autocomplete="email" value="mira@example.com" required></label>
+              <label>Phone <input type="tel" name="phone" autocomplete="tel" required></label>
+            </div>
+          </section>
+
+          <section data-feedback-anchor="address" aria-labelledby="address-title">
+            <h2 id="address-title">Delivery address</h2>
+            <div class="fields">
+              <label class="wide">Full name <input name="name" autocomplete="name" value="Mira Holm" required></label>
+              <label class="wide">Street and number <input name="street" autocomplete="street-address" value="Lindengasse 14" required></label>
+              <label>Postcode <input name="postcode" autocomplete="postal-code" inputmode="numeric" value="1070" required></label>
+              <label>City <input name="city" autocomplete="address-level2" value="Vienna" required></label>
+            </div>
+          </section>
+
+          <section data-feedback-anchor="delivery" aria-labelledby="delivery-title">
+            <h2 id="delivery-title">Delivery</h2>
+            <fieldset class="options">
+              <legend class="visually-hidden">Delivery method</legend>
+              <label>
+                <input type="radio" name="delivery" value="490" checked>
+                <span>Standard <small>3 to 5 working days</small></span>
+                <strong>€4.90</strong>
+              </label>
+              <label>
+                <input type="radio" name="delivery" value="1190">
+                <span>Express</span>
+                <strong>€11.90</strong>
+              </label>
+            </fieldset>
+          </section>
+
+          <section data-feedback-anchor="payment" aria-labelledby="payment-title">
+            <h2 id="payment-title">Payment</h2>
+            <fieldset class="options">
+              <legend class="visually-hidden">Payment method</legend>
+              <label>
+                <input type="radio" name="payment" value="card" checked>
+                <span>Saved card <small>Ending in 4242</small></span>
+              </label>
+              <label>
+                <input type="radio" name="payment" value="invoice">
+                <span>Invoice <small>Pay within 14 days of delivery</small></span>
+              </label>
+            </fieldset>
+          </section>
+
+          <div class="place-order" data-feedback-anchor="place-order">
+            <button class="button" type="submit">Submit</button>
+            <p class="quiet">You can return everything within 30 days.</p>
+          </div>
+        </form>
+
+        <aside class="summary" data-feedback-anchor="summary" aria-labelledby="summary-title">
+          <h2 id="summary-title">Your order</h2>
+          <ul>
+            <li data-item="mug">
+              <img src="assets/mug.svg" alt="" width="72" height="72">
+              <span>Tide mug <small>Moss glaze, qty <span data-count="mug">2</span></small></span>
+              <strong data-line="mug">€56.00</strong>
+            </li>
+            <li data-item="bowl">
+              <img src="assets/bowl.svg" alt="" width="72" height="72">
+              <span>Low bowl <small>Salt glaze, qty <span data-count="bowl">1</span></small></span>
+              <strong data-line="bowl">€34.00</strong>
+            </li>
+            <li data-item="vase">
+              <img src="assets/vase.svg" alt="" width="72" height="72">
+              <span>Stem vase <small>Ochre glaze, qty <span data-count="vase">1</span></small></span>
+              <strong data-line="vase">€42.00</strong>
+            </li>
+          </ul>
+          <dl>
+            <div><dt>Subtotal</dt><dd data-sum="subtotal">€132.00</dd></div>
+            <div><dt>Delivery</dt><dd data-sum="delivery">€4.90</dd></div>
+            <div class="total"><dt>Total</dt><dd data-sum="total">€136.90</dd></div>
+          </dl>
+          <p class="quiet">Includes <span data-sum="tax">€22.82</span> VAT</p>
+          <a href="#/bag">Edit bag</a>
+        </aside>
+      </div>
+
+      <section class="page narrow done" data-route="#/done" data-feedback-anchor="done" aria-labelledby="done-title" hidden>
+        <img src="assets/vase.svg" alt="" width="140" height="140">
+        <h1 id="done-title" tabindex="-1">Thank you, your order is in</h1>
+        <p>We pack every piece by hand and email you when the parcel leaves the workshop.</p>
+        <a class="button" href="#/bag">Back to the shop</a>
+      </section>
+    </main>
+
+    <footer data-feedback-anchor="footer">
+      <p>Saltmoss is a fictional shop. Nothing is sold here, and the form sends nothing.</p>
+    </footer>
+  </body>
+</html>

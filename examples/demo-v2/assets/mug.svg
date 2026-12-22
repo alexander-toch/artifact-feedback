@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+  <title>Mug with green glaze</title>
+  <defs><clipPath id="c"><path d="M38 44h72l-4 74q-1 10-11 10H53q-10 0-11-10z"/></clipPath></defs>
+  <ellipse cx="78" cy="131" rx="46" ry="5" fill="#16241e" opacity=".14"/>
+  <path d="M106 62c28-8 34 40-2 42" fill="none" stroke="#28523f" stroke-width="10" stroke-linecap="round"/>
+  <g clip-path="url(#c)">
+    <path fill="#d8cbb4" d="M30 40h90v95H30z"/>
+    <path fill="#3b7259" d="M30 40h90v58q-14 9-27 3t-27 4-36-6z"/>
+    <path fill="#28523f" d="M88 40h32v95H94z" opacity=".35"/>
+    <path fill="#fff" d="M48 52h6l3 42h-5z" opacity=".28"/>
+    <g fill="#16241e" opacity=".32"><circle cx="55" cy="83" r="0.9"/><circle cx="62" cy="83" r="1.2"/><circle cx="45" cy="77" r="1.2"/><circle cx="76" cy="115" r="0.7"/><circle cx="55" cy="124" r="0.7"/><circle cx="98" cy="119" r="0.7"/><circle cx="57" cy="80" r="1.2"/><circle cx="93" cy="120" r="1.2"/><circle cx="79" cy="85" r="1.2"/><circle cx="61" cy="115" r="0.7"/><circle cx="53" cy="77" r="0.9"/><circle cx="83" cy="85" r="1.2"/><circle cx="54" cy="90" r="1.2"/><circle cx="94" cy="102" r="1.2"/><circle cx="108" cy="69" r="1.2"/><circle cx="58" cy="89" r="1.2"/><circle cx="100" cy="71" r="1.2"/><circle cx="68" cy="92" r="0.7"/><circle cx="102" cy="114" r="1.2"/><circle cx="50" cy="68" r="0.9"/><circle cx="104" cy="101" r="1.2"/><circle cx="102" cy="107" r="1.2"/><circle cx="98" cy="60" r="0.7"/><circle cx="49" cy="95" r="1.2"/><circle cx="89" cy="113" r="0.9"/><circle cx="100" cy="109" r="1.2"/></g>
+  </g>
+  <ellipse cx="74" cy="44" rx="36" ry="7" fill="#5b957a"/>
+  <ellipse cx="74" cy="45" rx="30" ry="4.6" fill="#1a3a2c"/>
+</svg>

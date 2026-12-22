@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+  <title>Bowl with white glaze</title>
+  <defs><clipPath id="c"><path d="M20 72h120q-4 34-38 44l-3 10H61l-3-10Q24 106 20 72z"/></clipPath></defs>
+  <ellipse cx="80" cy="128" rx="46" ry="5" fill="#16241e" opacity=".14"/>
+  <g clip-path="url(#c)">
+    <path fill="#c9b99e" d="M10 60h140v70H10z"/>
+    <path fill="#eef1ec" d="M10 60h140v36q-20 10-40 5t-42 4-58-7z"/>
+    <path fill="#53635a" d="M104 60h46v70H92z" opacity=".16"/>
+    <path fill="#fff" d="M32 82h8q4 14 14 20h-8q-10-6-14-20z" opacity=".8"/>
+    <g fill="#53635a" opacity=".45"><circle cx="42" cy="102" r="1.2"/><circle cx="126" cy="95" r="0.9"/><circle cx="96" cy="80" r="0.7"/><circle cx="119" cy="109" r="0.9"/><circle cx="78" cy="112" r="1.2"/><circle cx="113" cy="102" r="1.2"/><circle cx="44" cy="115" r="0.7"/><circle cx="124" cy="84" r="1.2"/><circle cx="54" cy="121" r="1.2"/><circle cx="79" cy="92" r="0.7"/><circle cx="56" cy="108" r="1.2"/><circle cx="67" cy="104" r="1.2"/><circle cx="67" cy="91" r="1.2"/><circle cx="37" cy="92" r="1.2"/><circle cx="62" cy="118" r="0.9"/><circle cx="60" cy="118" r="0.7"/><circle cx="93" cy="82" r="0.7"/><circle cx="39" cy="84" r="0.7"/><circle cx="35" cy="108" r="0.7"/><circle cx="116" cy="99" r="0.9"/><circle cx="74" cy="106" r="1.2"/><circle cx="49" cy="117" r="1.2"/><circle cx="64" cy="120" r="1.2"/><circle cx="41" cy="83" r="0.9"/><circle cx="88" cy="118" r="0.7"/><circle cx="47" cy="85" r="0.7"/></g>
+  </g>
+  <ellipse cx="80" cy="72" rx="60" ry="11" fill="#fbfcfa"/>
+  <ellipse cx="80" cy="73.5" rx="53" ry="8" fill="#bccac1"/>
+</svg>
