@@ -10,3 +10,5 @@
 !tsconfig.json
 **/.env
 **/.env.*
+**/*.db*
+**/.DS_Store
