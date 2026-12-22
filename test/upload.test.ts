@@ -272,6 +272,14 @@ describe("tar archive", () => {
     );
   });
 
+  test("rejects a PAX size value longer than 20 characters", async () => {
+    const size = (length: number) => ({ size: "1".padStart(length, "0") });
+    await rejects(unpack([index, { name: "x", content: "1", pax: size(21) }]), 422, /PAX size/);
+    const global = gzipSync(Buffer.concat([globalPax(size(21)), await tarball([index])]));
+    await rejects(parse("application/gzip", global), 422, /PAX size/);
+    expect(await unpack([index, { name: "x", content: "1", pax: size(20) }])).toHaveLength(2);
+  });
+
   test("rejects a huge name even on a skipped entry", async () => {
     await rejects(unpack([index, { name: `._/${"a/".repeat(3000)}` }]), 422, /path/);
   });

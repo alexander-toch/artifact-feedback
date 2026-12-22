@@ -22,6 +22,8 @@ const MAX_PATH = 400;
 // Checked on every entry before the name is normalized and split, skipped ones included.
 const MAX_RAW_NAME = 4096;
 const MAX_PAX_KEYS = 100;
+// tar-stream parses the value again for every later entry; no real size needs more digits.
+const MAX_PAX_SIZE = 20;
 const RAW_ALLOWANCE = 32 * 1024 * 1024;
 const COMPRESSED_ALLOWANCE = 10 * 1024 * 1024;
 // tar-stream sets no error code.
@@ -92,11 +94,12 @@ async function readHtml(body: ReadableStream<Uint8Array>, maxBytes: number): Pro
   return { path: "index.html", contentType: text("text/html"), data };
 }
 
-type TarInternals = { _decodeLongHeader(data: Buffer): void; _pax: unknown; _paxGlobal: unknown };
+type Pax = Record<string, string> | null;
+type TarInternals = { _decodeLongHeader(data: Buffer): void; _pax: Pax; _paxGlobal: Pax };
 
 // tar-stream merges the global PAX header into each later one, also into headers that never become an
 // entry, so the keys have to be counted as each header is decoded.
-function limitPaxKeys(tar: ReturnType<typeof extract>): void {
+function limitPax(tar: ReturnType<typeof extract>): void {
   const internals = tar as unknown as TarInternals;
   const decode = internals._decodeLongHeader;
   internals._decodeLongHeader = function (data) {
@@ -104,6 +107,9 @@ function limitPaxKeys(tar: ReturnType<typeof extract>): void {
     for (const pax of [this._paxGlobal, this._pax]) {
       if (Object.keys(pax ?? {}).length > MAX_PAX_KEYS) {
         throw new UploadError(422, `A PAX header has more than ${MAX_PAX_KEYS} keys`);
+      }
+      if ((pax?.size?.length ?? 0) > MAX_PAX_SIZE) {
+        throw new UploadError(422, `A PAX size field is longer than ${MAX_PAX_SIZE} characters`);
       }
     }
   };
@@ -121,7 +127,7 @@ async function unpack(body: ReadableStream<Uint8Array>, maxBytes: number): Promi
     };
   };
   const tar = extract();
-  limitPaxKeys(tar);
+  limitPax(tar);
   // The compressed side is capped too: empty gzip members never produce output.
   const piping = pipeline(
     Readable.fromWeb(body as NodeReadableStream<Uint8Array>),
