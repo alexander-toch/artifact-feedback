@@ -18,7 +18,7 @@ You need Docker. The secrets in `compose.yaml` are public examples, so keep this
 
    ```bash
    export TOKEN=local-only-publish-token-not-for-deployment
-   COPYFILE_DISABLE=1 tar cz -C examples/demo . | curl http://localhost:8080/api/artifacts \
+   COPYFILE_DISABLE=1 tar czf - -C examples/demo . | curl http://localhost:8080/api/artifacts \
      -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/gzip" --data-binary @-
    ```
 
@@ -33,7 +33,7 @@ You need Docker. The secrets in `compose.yaml` are public examples, so keep this
 5. Publish the corrected page as version 2, and reload the link:
 
    ```bash
-   COPYFILE_DISABLE=1 tar cz -C examples/demo-v2 . | curl "http://localhost:8080/api/artifacts/SLUG/versions?base=1" \
+   COPYFILE_DISABLE=1 tar czf - -C examples/demo-v2 . | curl "http://localhost:8080/api/artifacts/SLUG/versions?base=1" \
      -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/gzip" --data-binary @-
    ```
 
