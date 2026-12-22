@@ -135,6 +135,8 @@ if (versions) {
     if (event.timeStamp - keyAt < SAME_KEY_PRESS_MS) show(versions.value);
     else openChosen();
   });
+  // Safari sends no change when the same version is typed again after a reset.
+  versions.addEventListener("keyup", () => show(versions.value));
   versions.addEventListener("blur", reset);
   // Going back can restore the list as it was left.
   addEventListener("pageshow", reset);
