@@ -4,7 +4,12 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { ConfigError, loadConfig } from "../src/config.ts";
 
-const base = { PUBLIC_URL: "https://x.test/", PUBLISH_TOKEN: "t".repeat(32), SECRET: "s".repeat(32) };
+const base = {
+  PUBLIC_URL: "https://x.test/",
+  PUBLISH_TOKEN: "t".repeat(32),
+  SECRET: "s".repeat(32),
+  BRAND_NAME: "Acme",
+};
 
 test("applies defaults and strips the trailing slash", () => {
   expect(loadConfig(base)).toMatchObject({
@@ -121,6 +126,16 @@ test("accepts values at the upper bounds", () => {
   expect(
     loadConfig({ ...base, EXPIRE_AFTER_DAYS: "3650", MAX_UPLOAD_MB: "500", BRAND_LOGO: logo }),
   ).toMatchObject({ expireAfterDays: 3650, maxUploadBytes: 500 * 1024 * 1024, brand: { logo } });
+});
+
+test("rejects a logo without a name, which would leave it without a text alternative", () => {
+  const logo = "data:image/png;base64,AAAA";
+  for (const BRAND_NAME of [undefined, "", "  "]) {
+    expect(() => loadConfig({ ...base, BRAND_NAME, BRAND_LOGO: logo })).toThrow(
+      "BRAND_NAME is required when BRAND_LOGO is set",
+    );
+  }
+  expect(loadConfig({ ...base, BRAND_NAME: undefined }).brand.name).toBeUndefined();
 });
 
 test("rejects a logo data URI over 256 KB", () => {

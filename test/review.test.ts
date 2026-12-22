@@ -49,7 +49,8 @@ test("page shows title, brand, version list and a sandboxed iframe on the latest
   expect(page).toContain('<html lang="en">');
   expect(page).toMatch(/<h1[^>]*>Quarterly report<\/h1>/);
   expect(page).toContain("Acme");
-  expect(page).toContain(`src="${LOGO}"`);
+  expect(page).toContain('src="/brand/logo"');
+  expect(page).not.toContain("data:image");
   expect(page).toMatch(/<option value="1">Version 1<\/option>/);
   expect(page).toMatch(/<option value="2" selected[^>]*>Version 2 \(latest\)<\/option>/);
   expect(page).toContain(`sandbox="${SANDBOX}"`);
@@ -96,6 +97,41 @@ test("?v=99 and unknown slugs: 404 page in the reviewer's language", async () =>
   }
 });
 
+test("the address with a trailing slash leads to the page and keeps a well-formed version", async () => {
+  const { app, get, url } = await setup();
+  for (const [query, target] of [
+    ["", url],
+    ["?v=1", `${url}?v=1`],
+    ["?v=//evil.test", url],
+    ["?w=1", url],
+  ]) {
+    const res = await get(`/${query}`);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(target);
+  }
+  expect((await app.request("/a/unknown/")).status).toBe(404);
+});
+
+test("the logo has its own cacheable address and cannot run scripts when opened directly", async () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
+  const logo = `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+  const { app } = await setup({ BRAND_NAME: "Acme", BRAND_LOGO: logo, REVIEW_PASSWORD: PASSWORD });
+  const res = await app.request("/brand/logo");
+  expect(await res.text()).toBe(svg);
+  expect(Object.fromEntries(res.headers)).toMatchObject({
+    "content-type": "image/svg+xml",
+    "cache-control": "public, max-age=3600",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
+  });
+  const etag = res.headers.get("etag") ?? "";
+  expect((await app.request("/brand/logo", { headers: { "If-None-Match": etag } })).status).toBe(304);
+});
+
+test("without a logo its address is not found", async () => {
+  expect((await (await setup()).app.request("/brand/logo")).status).toBe(404);
+});
+
 test("title and brand name are HTML-escaped", async () => {
   const { get } = await setup({ BRAND_NAME: `<b>"Brand"&` }, `</title><script>alert("1")</script>`);
   const page = await (await get()).text();
@@ -119,12 +155,12 @@ test("page CSP allows only own scripts and styles, and frame-ancestors 'none'", 
     "default-src": "'none'",
     "script-src": "'self'",
     "style-src": `'self' 'nonce-${nonce}'`,
-    "img-src": "'self' data:",
+    "img-src": "'self'",
     "connect-src": "'self'",
     "form-action": "'self'",
     "base-uri": "'none'",
     "frame-ancestors": "'none'",
-    "frame-src": "'self' https: http:",
+    "frame-src": "'self' https: http: data: blob: mailto: tel: sms:",
   });
   expect((await load()).nonce).not.toBe(nonce);
 });

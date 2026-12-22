@@ -104,6 +104,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const color = optional("BRAND_COLOR");
   if (color && !/^#[0-9a-f]{6}$/i.test(color)) problems.push("BRAND_COLOR must be #rrggbb");
 
+  const name = optional("BRAND_NAME")?.trim() || undefined;
+  if (optional("BRAND_LOGO") && !name) {
+    problems.push("BRAND_NAME is required when BRAND_LOGO is set, as the text for people who cannot see it");
+  }
+
   const config: Config = {
     publicUrl: publicUrl(),
     publishToken: publishToken(),
@@ -113,7 +118,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     port: positiveInt("PORT", 65535) ?? 8080,
     maxUploadBytes: (positiveInt("MAX_UPLOAD_MB", 500) ?? 25) * 1024 * 1024,
     expireAfterDays: positiveInt("EXPIRE_AFTER_DAYS", 3650),
-    brand: { name: optional("BRAND_NAME"), logo: logo(), color },
+    brand: { name, logo: logo(), color },
   };
 
   if (problems.length > 0) throw new ConfigError(`Invalid configuration:\n  ${problems.join("\n  ")}`);

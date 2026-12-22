@@ -11,7 +11,7 @@ export type AppDeps = { config: Config; artifacts: Artifacts; bodyIdleMs?: numbe
 export function createApp(deps: AppDeps): Hono {
   const app = new Hono();
   app.get("/healthz", (c) => c.json({ ok: true }));
-  app.route("/", publicRoutes());
+  app.route("/", publicRoutes(deps));
   app.route("/", reviewRoutes(deps));
   app.route("/", contentRoutes(deps));
   // Everything under /api needs the publish token, so routes that must not are registered above this line.

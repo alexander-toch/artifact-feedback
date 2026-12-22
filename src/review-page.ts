@@ -8,6 +8,7 @@ type Html = ReturnType<typeof html>;
 type Frame = { brand: Config["brand"]; locale: Locale; nonce: string };
 
 const DEFAULT_COLOR = "#2563eb";
+const LOGO_URL = "/brand/logo";
 const AA = 4.5;
 const SURFACE = { light: "#f6f6f6", dark: "#1e1e1e" };
 
@@ -53,7 +54,7 @@ function layout({ brand, locale, nonce }: Frame, title: string, body: Html): Htm
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title}</title>
-<link rel="icon" href="data:,">
+${brand.logo ? html`<link rel="icon" href="${LOGO_URL}">` : ""}
 <link rel="stylesheet" href="/review.css">
 <style nonce="${nonce}">:root{--accent:${color};--on-accent:${onAccent};--ink:light-dark(${light.ink},${dark.ink});--surface:light-dark(${light.surface},${dark.surface})}</style>
 </head>
@@ -65,7 +66,7 @@ ${body}
 const brandMark = ({ name, logo }: Config["brand"]) =>
   name || logo
     ? html`<div class="brand">
-${logo ? html`<img src="${logo}" alt="">` : ""}
+${logo ? html`<img src="${LOGO_URL}" alt="">` : ""}
 ${name ? html`<span>${name}</span>` : ""}
 </div>`
     : "";
@@ -132,11 +133,6 @@ export function artifactPage(
 <header class="bar">
 ${brandMark(frame.brand)}
 <h1 title="${title}">${title}</h1>
-<div class="notes">
-${version < latest ? html`<p class="note">${texts.readOnly}</p>` : ""}
-<p id="update" role="status" data-text="${texts.newVersion}"></p>
-<button id="load" class="primary" type="button" hidden>${texts.load}</button>
-</div>
 ${
   versions.length > 1
     ? html`<div class="versions">
@@ -149,6 +145,11 @@ ${versions.toReversed().map(option)}
     : ""
 }
 <button id="name" class="quiet" type="button" data-label="${texts.changeName}" hidden></button>
+<div class="notes">
+${version < latest ? html`<p class="note">${texts.readOnly}</p>` : ""}
+<p id="update" role="status" data-text="${texts.newVersion}"></p>
+<button id="load" class="primary" type="button" hidden>${texts.load}</button>
+</div>
 </header>
 <dialog id="name-dialog" aria-labelledby="name-label" aria-describedby="name-hint">
 <form method="dialog">

@@ -17,18 +17,18 @@ const COOKIE_SECONDS = 30 * 86_400;
 const MAX_FORM_BYTES = 4 * 1024;
 const VERSION = /^[1-9]\d{0,8}$/;
 
-// frame-src allows other sites, because links in an artifact open inside the frame.
+// frame-src also governs what an artifact opens in its own frame: links, downloads, mail and phone.
 const policy = (nonce: string) =>
   [
     "default-src 'none'",
     "script-src 'self'",
     `style-src 'self' 'nonce-${nonce}'`,
-    "img-src 'self' data:",
+    "img-src 'self'",
     "connect-src 'self'",
     "form-action 'self'",
     "base-uri 'none'",
     "frame-ancestors 'none'",
-    "frame-src 'self' https: http:",
+    "frame-src 'self' https: http: data: blob: mailto: tel: sms:",
   ].join("; ");
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -101,6 +101,11 @@ export function reviewRoutes({ config, artifacts }: AppDeps): Hono {
       write,
     };
     return c.html(artifactPage(page, { title, versions, grant }, data));
+  });
+
+  review.get("/a/:slug/", findArtifact, (c) => {
+    const v = c.req.query("v") ?? "";
+    return c.redirect(`/a/${c.get("artifact").slug}${VERSION.test(v) ? `?v=${v}` : ""}`);
   });
 
   review.get("/a/:slug/latest", findArtifact, (c) =>

@@ -108,8 +108,9 @@ iframe:focus-visible {
   gap: 12px;
 }
 
+/* Out of the layout but still rendered: screen readers must know the status before it gets its text. */
 .notes:not(:has(.note, #load:not([hidden]))) {
-  display: none;
+  position: absolute;
 }
 
 .note {
@@ -299,7 +300,11 @@ dialog p {
     max-width: 72px;
   }
 
-  .bar .brand:not(:last-child) img + span,
+  .bar .brand:not(:last-child) img + span {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
   .versions .long {
     display: none;
   }
@@ -309,7 +314,6 @@ dialog p {
   }
 
   .notes {
-    order: 1;
     flex-wrap: wrap;
     gap: 8px 12px;
     width: 100%;

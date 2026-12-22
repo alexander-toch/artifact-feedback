@@ -3,6 +3,8 @@ import { acceptPort } from "./handshake.ts";
 
 const NAME_KEY = "af:name";
 const POLL_MS = 60_000;
+const QUIET_MS = 1000;
+const SAME_KEY_PRESS_MS = 100;
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -40,6 +42,7 @@ let port: MessagePort | undefined;
 const send = (message: PageToFrame) => port?.postMessage(message);
 
 let frameAsked = false;
+let quietUntil = 0;
 
 function askName(forFrame: boolean) {
   if (dialog.open) return;
@@ -53,6 +56,8 @@ function askName(forFrame: boolean) {
 function receive({ data }: MessageEvent<FrameToPage | null>) {
   if (data?.type !== "af:need-name") return;
   if (name) send({ type: "af:name", name });
+  // Otherwise an artifact that asks again at once could keep the dialog open for good.
+  else if (Date.now() < quietUntil) send({ type: "af:name-cancelled" });
   else askName(true);
 }
 
@@ -81,16 +86,46 @@ dialog.addEventListener("close", () => {
   // The browser returns focus to the name button, but not into the frame.
   if (frameAsked) frame()?.focus();
   if (dialog.returnValue === "save") send({ type: "af:name", name });
-  else if (frameAsked) send({ type: "af:name-cancelled" });
+  else if (frameAsked) {
+    quietUntil = Date.now() + QUIET_MS;
+    send({ type: "af:name-cancelled" });
+  }
 });
 showName();
 
-versions?.addEventListener("change", () => {
-  const chosen = versions.value;
-  // Going back can restore this page as it was left.
-  versions.value = String(page.version);
-  location.assign(Number(chosen) === page.latest ? page.url : `${page.url}?v=${chosen}`);
-});
+if (versions) {
+  const [long, short] = document.querySelectorAll(".versions span");
+  let keyAt = Number.NEGATIVE_INFINITY;
+
+  const show = (version: string) => {
+    versions.value = version;
+    long.textContent = `${versions.ariaLabel} ${version}`;
+    short.textContent = `v${version}`;
+  };
+
+  const openChosen = () => {
+    const chosen = versions.value;
+    if (chosen === String(page.version)) return;
+    // Going back can restore this page as it was left.
+    show(String(page.version));
+    location.assign(Number(chosen) === page.latest ? page.url : `${page.url}?v=${chosen}`);
+  };
+
+  versions.addEventListener("keydown", (event) => {
+    const { key } = event;
+    if (key === "Enter" && versions.value !== String(page.version)) {
+      event.preventDefault();
+      openChosen();
+    }
+    keyAt = key === "Enter" || key === " " || key === "Tab" ? Number.NEGATIVE_INFINITY : event.timeStamp;
+  });
+  versions.addEventListener("change", (event) => {
+    // In a closed list every key press is a change, so those wait for Enter or for leaving the list.
+    if (event.timeStamp - keyAt < SAME_KEY_PRESS_MS) show(versions.value);
+    else openChosen();
+  });
+  versions.addEventListener("blur", openChosen);
+}
 
 load.addEventListener("click", () => location.assign(page.url));
 

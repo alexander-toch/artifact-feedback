@@ -59,12 +59,12 @@ const TEXTS: Record<Locale, Texts> = {
     tooManyAttempts: "Zu viele Versuche. Bitte in einigen Minuten erneut versuchen.",
     notFoundTitle: "Seite nicht gefunden",
     notFoundText:
-      "Der Link ist vielleicht unvollständig oder nicht mehr gültig. Einen neuen gibt es bei der Person, die ihn geschickt hat.",
+      "Der Link ist vielleicht unvollständig oder nicht mehr gültig. Bitte die Person, die dir den Link geschickt hat, um einen neuen.",
   },
   es: {
     version: "Versión",
     latest: "la más reciente",
-    readOnly: "Versión anterior, solo lectura",
+    readOnly: "Versión antigua, solo lectura",
     newVersion: "Nueva versión disponible",
     load: "Cargar",
     yourName: "Tu nombre",
@@ -83,7 +83,7 @@ const TEXTS: Record<Locale, Texts> = {
   it: {
     version: "Versione",
     latest: "la più recente",
-    readOnly: "Versione precedente, sola lettura",
+    readOnly: "Versione meno recente, sola lettura",
     newVersion: "Nuova versione disponibile",
     load: "Carica",
     yourName: "Il tuo nome",
@@ -102,7 +102,7 @@ const TEXTS: Record<Locale, Texts> = {
   pt: {
     version: "Versão",
     latest: "mais recente",
-    readOnly: "Versão anterior, somente leitura",
+    readOnly: "Versão antiga, somente leitura",
     newVersion: "Nova versão disponível",
     load: "Carregar",
     yourName: "Seu nome",
@@ -120,7 +120,7 @@ const TEXTS: Record<Locale, Texts> = {
   ru: {
     version: "Версия",
     latest: "последняя",
-    readOnly: "Предыдущая версия, только для чтения",
+    readOnly: "Старая версия, только для чтения",
     newVersion: "Доступна новая версия",
     load: "Открыть",
     yourName: "Ваше имя",
@@ -139,7 +139,7 @@ const TEXTS: Record<Locale, Texts> = {
   ja: {
     version: "バージョン",
     latest: "最新",
-    readOnly: "以前のバージョン（閲覧のみ）",
+    readOnly: "古いバージョン（閲覧のみ）",
     newVersion: "新しいバージョンがあります",
     load: "読み込む",
     yourName: "お名前",
@@ -158,7 +158,7 @@ const TEXTS: Record<Locale, Texts> = {
   ko: {
     version: "버전",
     latest: "최신",
-    readOnly: "이전 버전, 읽기 전용",
+    readOnly: "구버전, 읽기 전용",
     newVersion: "새 버전이 있습니다",
     load: "불러오기",
     yourName: "이름",
