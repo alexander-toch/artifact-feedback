@@ -120,7 +120,7 @@ model Blob {
 model BlobChunk {
   hash  String
   index Int
-  data  Bytes
+  data  String // base64: Prisma turns each Bytes value into an array with one number per byte
 
   @@id([hash, index])
 }

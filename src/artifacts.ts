@@ -187,7 +187,7 @@ export class Artifacts {
       });
       if (!chunk) throw new Error(`Content ${file.hash} is missing chunk ${index}`);
       const offset = index * CHUNK_BYTES;
-      yield chunk.data.subarray(Math.max(start - offset, 0), stop - offset);
+      yield Buffer.from(chunk.data, "base64").subarray(Math.max(start - offset, 0), stop - offset);
     }
   }
 
@@ -227,8 +227,12 @@ export class Artifacts {
       await this.#db.blobChunk.deleteMany({ where: { hash } });
       for (let index = 0; index * CHUNK_BYTES < data.length; index++) {
         await yieldToOthers();
-        const chunk = new Uint8Array(data.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES));
-        await this.#db.blobChunk.createMany({ data: { hash, index, data: chunk } });
+        const { buffer, byteOffset, byteLength } = data.subarray(
+          index * CHUNK_BYTES,
+          (index + 1) * CHUNK_BYTES,
+        );
+        const base64 = Buffer.from(buffer, byteOffset, byteLength).toString("base64");
+        await this.#db.blobChunk.createMany({ data: { hash, index, data: base64 } });
       }
       await this.#db.blob.create({ data: { hash, size: data.length } });
     }

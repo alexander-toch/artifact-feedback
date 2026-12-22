@@ -262,17 +262,40 @@ test("a 1 MB file reads back identical, in chunks of 256 KB or less", async () =
 });
 
 test("other requests get a turn between chunks", async () => {
+  // Counts event loop turns, not timer ticks: a fast read ends before many milliseconds pass.
   let turns = 0;
-  const timer = setInterval(() => turns++, 0);
+  let running = true;
+  const tick = () => {
+    turns++;
+    if (running) setImmediate(tick);
+  };
+  setImmediate(tick);
   try {
     const { id } = await a.create("Big", [html(randomBytes(8 * CHUNK_BYTES))]);
-    expect(turns).toBeGreaterThanOrEqual(4);
+    expect(turns).toBeGreaterThanOrEqual(8);
     turns = 0;
     await chunks(id, 1);
-    expect(turns).toBeGreaterThanOrEqual(4);
+    expect(turns).toBeGreaterThanOrEqual(8);
   } finally {
-    clearInterval(timer);
+    running = false;
   }
+});
+
+test("every byte value survives a round trip, stored as base64 text", async () => {
+  // A view into a larger buffer, as uploads hand them over.
+  const padded = Uint8Array.from({ length: CHUNK_BYTES + 700 }, (_, i) => i % 256);
+  const data = padded.subarray(3);
+  const { id } = await a.create("Bytes", [html(data)]);
+  expect(Buffer.concat(await chunks(id, 1)).equals(data)).toBe(true);
+
+  const rows = await db.blobChunk.findMany({ orderBy: { index: "asc" } });
+  expect(rows.map((row) => row.data)).toEqual(
+    [data.subarray(0, CHUNK_BYTES), data.subarray(CHUNK_BYTES)].map((part) =>
+      Buffer.from(part).toString("base64"),
+    ),
+  );
+  const hash = createHash("sha256").update(data).digest("hex");
+  expect(await a.file(id, 1, "index.html")).toMatchObject({ hash, size: data.length });
 });
 
 test("read returns exactly the requested range", async () => {
@@ -307,7 +330,7 @@ test("an empty file is stored and read", async () => {
 test("leftover chunks from an interrupted upload are replaced", async () => {
   const hash = createHash("sha256").update("good").digest("hex");
   await db.blobChunk.createMany({
-    data: [0, 1].map((index) => ({ hash, index, data: new TextEncoder().encode("stale") })),
+    data: [0, 1].map((index) => ({ hash, index, data: Buffer.from("stale").toString("base64") })),
   });
   const { id } = await a.create("One", [html("good")]);
   expect(Buffer.concat(await chunks(id, 1)).toString()).toBe("good");

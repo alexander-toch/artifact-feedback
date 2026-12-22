@@ -103,7 +103,7 @@ CREATE TABLE "Blob" (
 CREATE TABLE "BlobChunk" (
     "hash" TEXT NOT NULL,
     "index" INTEGER NOT NULL,
-    "data" BLOB NOT NULL,
+    "data" TEXT NOT NULL,
 
     PRIMARY KEY ("hash", "index")
 );
