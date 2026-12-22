@@ -46,15 +46,16 @@ function endingWith(tx: Transaction, ended: () => void): Transaction {
   const rollback = tx.rollback.bind(tx);
   tx.commit = () => commit().finally(ended);
   tx.rollback = () => rollback().finally(ended);
-  // Prisma never ends a transaction whose COMMIT failed (full disk), which would block the database for good.
+  // Prisma skips commit() and rollback() when their statement fails, which would block the database for good.
   tx.executeRaw = async (query) => {
     try {
       return await executeRaw(query);
     } catch (error) {
-      if (query.sql === "COMMIT") {
+      if (query.sql === "COMMIT")
         await executeRaw({ sql: "ROLLBACK", args: [], argTypes: [] }).catch(() => {});
-        await tx.rollback();
-      }
+      if (query.sql === "COMMIT" || query.sql === "ROLLBACK") await tx.rollback();
+      // SQLite already rolled back by itself, for example on a full disk.
+      if (query.sql === "ROLLBACK" && /no transaction is active/.test(String(error))) return 0;
       throw error;
     }
   };

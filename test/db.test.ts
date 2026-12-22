@@ -33,3 +33,15 @@ test("stays usable after a failed commit", async () => {
   expect(await db.version.count()).toBe(0);
   expect(await db.artifact.count()).toBe(1);
 });
+
+test("stays usable after SQLite ended a transaction by itself", async () => {
+  const db = await testDb();
+  const failing = db.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe("ROLLBACK");
+    throw new Error("disk full");
+  });
+  await expect(failing).rejects.toThrow("disk full");
+  expect(await db.artifact.count()).toBe(0);
+  await db.$transaction([db.artifact.create({ data: { slug: "a", title: "A" } })]);
+  expect(await db.artifact.count()).toBe(1);
+});

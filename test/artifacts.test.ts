@@ -179,6 +179,7 @@ test("unknown slugs throw NotFound", async () => {
     a.get("nope"),
     a.publish("nope", [html("1")], { base: 1, force: true }),
     a.update("nope", { title: "x" }),
+    a.update("nope", {}),
     a.replaceSlug("nope"),
     a.delete("nope"),
   ]) {
@@ -223,6 +224,15 @@ test("publish counts as activity", async () => {
   await db.artifact.updateMany({ data: { lastActivityAt: new Date(0) } });
   await a.publish(slug, [html("2")], { base: 1, force: false });
   expect((await a.get(slug)).lastActivityAt.getTime()).toBeGreaterThan(Date.now() - 60_000);
+});
+
+test("a publish that fails leaves no version behind", async () => {
+  const { slug } = await a.create("One", [html("1")]);
+  await db.$executeRawUnsafe(
+    `CREATE TRIGGER fail BEFORE UPDATE ON "Artifact" BEGIN SELECT RAISE(ABORT, 'no update'); END`,
+  );
+  await expect(a.publish(slug, [html("2")], { base: 1, force: false })).rejects.toThrow();
+  expect((await a.get(slug)).latest).toBe(1);
 });
 
 test("file and files describe the content", async () => {

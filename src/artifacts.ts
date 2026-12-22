@@ -82,15 +82,17 @@ export class Artifacts {
       const rows = await this.#store(files);
       const version = latest + 1;
       try {
-        await this.#db.version.create({
-          data: { artifactId: id, number: version, files: { createMany: { data: rows } } },
-        });
+        await this.#db.$transaction([
+          this.#db.version.create({
+            data: { artifactId: id, number: version, files: { createMany: { data: rows } } },
+          }),
+          this.#touch(id, new Date()),
+        ]);
       } catch (error) {
         const now = await this.#latest(id);
         if (now > latest) throw new Outdated(now);
         throw error;
       }
-      await this.touch(id);
       return { version };
     });
   }
@@ -124,8 +126,12 @@ export class Artifacts {
 
   async update(slug: string, patch: { title?: string; expireAfterDays?: number | null }): Promise<void> {
     const { title, expireAfterDays } = patch;
-    const id = await this.#id(slug);
-    await this.#db.artifact.updateMany({ where: { id }, data: { title, expireAfterDays } });
+    const { count } = await this.#db.artifact.updateMany({
+      where: { slug },
+      data: { title, expireAfterDays },
+    });
+    // An empty patch also counts 0, so look the slug up before reporting it as unknown.
+    if (count === 0) await this.#id(slug);
   }
 
   async replaceSlug(slug: string): Promise<string> {
@@ -186,7 +192,11 @@ export class Artifacts {
   }
 
   async touch(id: string, at = new Date()): Promise<void> {
-    await this.#db.artifact.updateMany({
+    await this.#touch(id, at);
+  }
+
+  #touch(id: string, at: Date) {
+    return this.#db.artifact.updateMany({
       where: { id, lastActivityAt: { lt: at } },
       data: { lastActivityAt: at },
     });
