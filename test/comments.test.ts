@@ -897,7 +897,7 @@ async function listening(bodyIdleMs?: number) {
   return { ...context, sockets, big, request, open, unread, status, hold };
 }
 
-test("the 5th unfinished list of one artifact and the 9th in total are 429", async () => {
+test("the 5th unfinished list of one artifact and the 7th in total are 429", async () => {
   const { big, unread, status, hold } = await listening();
   const [a, b, c] = [await big(), await big(), await big()];
   const taken = await hold(a);
@@ -908,7 +908,7 @@ test("the 5th unfinished list of one artifact and the 9th in total are 429", asy
   expect(refused.head).toMatch(/access-control-allow-origin: null/i);
   expect(refused.head).toMatch(/access-control-expose-headers: .*Retry-After/i);
 
-  await hold(b);
+  await hold(b, 2);
   expect(await status(c)).toBe("429");
 
   taken[0].socket.destroy();
@@ -963,7 +963,7 @@ test("clients that give up early leave no place taken", async () => {
   sockets.length = 0;
   await sleep(300);
   await hold(a);
-  await hold(b);
+  await hold(b, 2);
 }, 20_000);
 
 test("a response the client stops reading is closed, which gives its place back", async () => {

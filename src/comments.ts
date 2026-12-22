@@ -24,7 +24,7 @@ import { UploadError } from "./upload.ts";
 
 // Unfinished list responses, which are what a client that does not read keeps in memory.
 const MAX_LISTS_PER_ARTIFACT = 4;
-const MAX_LISTS = 8;
+const MAX_LISTS = 6;
 const MAX_BODY_BYTES = 64 * 1024;
 // A path, not another host: no second slash or backslash, nothing a browser would drop before reading it.
 const PAGE_PATH = /^\/(?![/\\])\P{Cc}*$/u;
