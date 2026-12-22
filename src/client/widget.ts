@@ -75,16 +75,21 @@ const PIN_RETRY_MS = 3200;
 function followArtifact(parts: Element[], host: Element): void {
   let frame = 0;
   let retry = 0;
-  new MutationObserver(() => {
+  new MutationObserver((records) => {
     // An artifact that writes its whole body anew takes the widget with it.
     if (!frame && parts.some((part) => !part.isConnected)) {
       frame = requestAnimationFrame(() => {
         frame = 0;
-        for (const part of parts) if (!part.isConnected) document.body.append(part);
+        for (const part of parts) if (!part.isConnected) document.body?.append(part);
       });
     }
     // SitePing looks again only at the next event, and a page that has finished loading may send none.
-    if (retry) return;
+    // Our event makes SitePing redraw its highlight, which would otherwise ask for the next one.
+    if (
+      retry ||
+      records.every(({ target }) => target instanceof Element && target.closest("#siteping-markers"))
+    )
+      return;
     retry = window.setTimeout(() => {
       retry = 0;
       host.dispatchEvent(new Event("animationend"));
