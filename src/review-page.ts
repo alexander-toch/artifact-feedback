@@ -42,6 +42,7 @@ export const accentColors = (color: string) => ({
   onAccent: contrast(color, "#ffffff") >= AA ? "#ffffff" : "#000000",
   light: readableOn(SURFACE.light, color, "#000000"),
   dark: readableOn(SURFACE.dark, color, "#ffffff"),
+  underWhite: readableOn("#ffffff", color, "#000000").ink,
 });
 
 function layout({ brand, locale, nonce }: Frame, title: string, body: Html): Html {

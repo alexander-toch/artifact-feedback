@@ -1,4 +1,4 @@
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { PrismaStore } from "@siteping/adapter-prisma";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { createApp } from "../src/app.ts";
@@ -305,6 +305,48 @@ test.each([
   expect((await app.request(path, { headers: { "If-None-Match": etag } })).status).toBe(304);
 });
 
+test.each(["/widget.js", "/review.js", "/review.css"])(
+  "%s is compressed for browsers that take gzip",
+  async (path) => {
+    const { app } = await setup();
+    const get = (headers: Record<string, string> = {}) => app.request(path, { headers });
+    const plain = await get();
+    const script = Buffer.from(await plain.arrayBuffer());
+    expect(plain.headers.get("content-encoding")).toBeNull();
+    expect(plain.headers.get("vary")).toBe("Accept-Encoding");
+
+    const zipped = await get({ "Accept-Encoding": "gzip, deflate, br, zstd" });
+    expect(zipped.headers.get("content-encoding")).toBe("gzip");
+    expect(zipped.headers.get("vary")).toBe("Accept-Encoding");
+    expect(zipped.headers.get("content-type")).toBe(plain.headers.get("content-type"));
+    expect(gunzipSync(await zipped.arrayBuffer()).equals(script)).toBe(true);
+
+    const tags = [plain, zipped].map((res) => res.headers.get("etag") ?? "");
+    expect(tags[0]).not.toBe(tags[1]);
+    const again = (encoding: string, tag: string) =>
+      get({ "Accept-Encoding": encoding, "If-None-Match": tag });
+    const unchanged = await again("gzip", tags[1]);
+    expect(unchanged.status).toBe(304);
+    expect(unchanged.headers.get("vary")).toBe("Accept-Encoding");
+    expect((await again("gzip", tags[0])).status).toBe(200);
+    for (const refused of ["identity", "br", "gzip;q=0", "identity, gzip;q=0.5"]) {
+      expect((await get({ "Accept-Encoding": refused })).headers.get("content-encoding")).toBeNull();
+    }
+  },
+);
+
+test("nothing else is compressed", async () => {
+  const { app, get } = await setup({ BRAND_NAME: "Acme", BRAND_LOGO: "data:image/png;base64,iVBORw0KGgo=" });
+  const gzip = { "Accept-Encoding": "gzip" };
+  const others = [await get("", gzip)];
+  for (const path of ["/widget.js.LEGAL.txt", "/brand/logo"])
+    others.push(await app.request(path, { headers: gzip }));
+  for (const res of others) {
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-encoding")).toBeNull();
+  }
+});
+
 test("the widget is one file with every language, names its licenses and no source map", async () => {
   const { app } = await setup();
   const script = await (await app.request("/widget.js")).text();
@@ -328,6 +370,20 @@ test.each(["#2563eb", "#ffffff", "#000000", "#ffe600", "#777777", "#ff0000", "#1
     expect(contrast(dark.ink, dark.surface)).toBeGreaterThanOrEqual(4.5);
   },
 );
+
+test.each([
+  ["#0f5c4a", "#0f5c4a"],
+  ["#2563eb", "#2563eb"],
+  ["#ffe600", null],
+  ["#ffffff", null],
+  ["#ff8800", null],
+])("brand color %s: the widget gets one that carries white text", async (brand, expected) => {
+  const page = await (await (await setup({ BRAND_COLOR: brand })).get()).text();
+  const color = /&quot;color&quot;:&quot;(#[0-9a-f]{6})&quot;/.exec(page)?.[1] ?? "";
+  if (expected) expect(color).toBe(expected);
+  expect(contrast(color, "#ffffff")).toBeGreaterThanOrEqual(4.5);
+  expect(page).toContain(`--accent:${brand}`);
+});
 
 test("Limiter counts per key, starts over after the window and forgets the oldest keys", () => {
   fakeClock();

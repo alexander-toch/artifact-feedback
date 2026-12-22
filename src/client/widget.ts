@@ -23,8 +23,8 @@ const SHIELD = `
 :is(${SURFACES}, ${STRONG}) :not(svg, svg *) { all: revert; box-sizing: border-box }
 :is(${SURFACES}, ${STRONG}) :is(svg, svg *), :is(siteping-widget, ${STRONG}) { all: revert-layer }`;
 
-// "Mine" needs storage, which a sandboxed page does not have.
-const NEVER_WORKS = [".sp-mine-toggle"];
+// "Mine" needs storage, which a sandboxed page does not have. The browser is not stored; the path is its icon.
+const NEVER_WORKS = [".sp-mine-toggle", '.sp-detail-meta-row:has(path[d^="M12 2a15.3"])'];
 const NEEDS_WRITE = [
   '[data-item-id="annotate"]',
   ".sp-thread-input",

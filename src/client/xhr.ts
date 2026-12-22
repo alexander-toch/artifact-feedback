@@ -8,6 +8,8 @@ type Init = {
 // The lists the widget shows, by address: its panel and its pins ask for one each.
 export const shownLists = new Map<string, string>();
 const MAX_SHOWN = 2;
+// The most the server gives. SitePing asks for 20 and counts pages, not entries, so any fixed size works.
+const PAGE_SIZE = "100";
 
 export function request(
   url: string,
@@ -34,11 +36,16 @@ export function request(
 
 // The build puts this in place of fetch in SitePing: artifacts often replace window.fetch with sample data.
 export async function fetch(url: string, init: Init = {}): Promise<Response> {
-  const response = await request(url, init);
-  if (response.ok && (init.method ?? "GET") === "GET") {
+  if ((init.method ?? "GET") !== "GET") return request(url, init);
+  const address = new URL(url);
+  address.searchParams.set("limit", PAGE_SIZE);
+  const { href } = address;
+  const response = await request(href, init);
+  // Further pages change whenever the first one does, and would push it out.
+  if (response.ok && (address.searchParams.get("page") ?? "1") === "1") {
     const list = await response.clone().text();
-    shownLists.delete(url);
-    shownLists.set(url, list);
+    shownLists.delete(href);
+    shownLists.set(href, list);
     if (shownLists.size > MAX_SHOWN) shownLists.delete(shownLists.keys().next().value as string);
   }
   return response;

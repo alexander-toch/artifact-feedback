@@ -7,7 +7,7 @@ import type { AppDeps } from "./app.ts";
 import { type Artifacts, NotFound } from "./artifacts.ts";
 import { pickLocale, t } from "./i18n.ts";
 import { Limiter } from "./limiter.ts";
-import { artifactPage, notFoundPage, passwordPage } from "./review-page.ts";
+import { accentColors, artifactPage, notFoundPage, passwordPage } from "./review-page.ts";
 import { signGrant, signSession, verifySession } from "./tokens.ts";
 
 type Env = { Variables: { nonce: string; artifact: Awaited<ReturnType<Artifacts["get"]>> } };
@@ -97,7 +97,8 @@ export function reviewRoutes({ config, artifacts }: AppDeps): Hono {
       version,
       latest,
       locale: page.locale,
-      color: brand.color ?? null,
+      // SitePing writes white on it.
+      color: brand.color ? accentColors(brand.color).underWhite : null,
       write,
     };
     return c.html(artifactPage(page, { title, versions, grant }, data));
