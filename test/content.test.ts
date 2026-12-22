@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { get, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -8,11 +9,13 @@ import { expect, onTestFinished, test, vi } from "vitest";
 import { createApp } from "../src/app.ts";
 import { Artifacts, CHUNK_BYTES, type StoredFile } from "../src/artifacts.ts";
 import { loadConfig } from "../src/config.ts";
-import { SANDBOX, WIDGET_TAG } from "../src/content.ts";
+import { SANDBOX, widgetTag } from "../src/content.ts";
 import { signGrant } from "../src/tokens.ts";
 import { testDb } from "./helpers.ts";
 
 const SECRET = "s".repeat(32);
+const PUBLIC_URL = "https://example.com";
+const TAG = widgetTag(PUBLIC_URL);
 const PAGE = "<!doctype html><title>T</title><p>Grüße</p>";
 const VIDEO = Uint8Array.from({ length: CHUNK_BYTES * 2 + 1000 }, (_, i) => (i * 7) % 251);
 
@@ -35,9 +38,9 @@ const FILES = [
   file("100%.txt", "text/plain; charset=utf-8", "percent"),
 ];
 
-async function setup(files: StoredFile[] = FILES) {
+async function setup(files: StoredFile[] = FILES, publicUrl = PUBLIC_URL) {
   const config = loadConfig({
-    PUBLIC_URL: "https://example.com",
+    PUBLIC_URL: publicUrl,
     PUBLISH_TOKEN: "t".repeat(32),
     SECRET,
   });
@@ -70,15 +73,29 @@ function expectSecurityHeaders(res: Response) {
 
 test("the sandbox never allows the same origin", () => {
   expect(SANDBOX).toBe("allow-scripts allow-forms allow-modals allow-popups allow-downloads");
-  expect(WIDGET_TAG).toBe('<script src="/widget.js" defer></script>');
+});
+
+test("the widget is loaded from the public URL, escaped for the attribute", () => {
+  expect(TAG).toBe('<script src="https://example.com/widget.js" defer></script>');
+  expect(widgetTag(`https://a"&<>.test`)).toBe(
+    '<script src="https://a&quot;&amp;&lt;&gt;.test/widget.js" defer></script>',
+  );
+});
+
+test("a page with <base href> still loads the widget from here", async () => {
+  const page = '<!doctype html><base href="https://elsewhere.test/dir/"><p>x</p>';
+  const { call } = await setup([html("index.html", page)]);
+  const served = await (await call("")).text();
+  const src = /<script src="([^"]*)" defer><\/script>$/.exec(served)?.[1] ?? "";
+  expect(new URL(src, "https://elsewhere.test/dir/").href).toBe(`${PUBLIC_URL}/widget.js`);
 });
 
 test("serves index.html for / and for sub/", async () => {
   const { call } = await setup();
-  expect(await (await call("")).text()).toBe(PAGE + WIDGET_TAG);
-  expect(await (await call("index.html")).text()).toBe(PAGE + WIDGET_TAG);
-  expect(await (await call("sub/")).text()).toBe(`<p>sub</p>${WIDGET_TAG}`);
-  expect(await (await call("sub/deep/")).text()).toBe(`<p>deep</p>${WIDGET_TAG}`);
+  expect(await (await call("")).text()).toBe(PAGE + TAG);
+  expect(await (await call("index.html")).text()).toBe(PAGE + TAG);
+  expect(await (await call("sub/")).text()).toBe(`<p>sub</p>${TAG}`);
+  expect(await (await call("sub/deep/")).text()).toBe(`<p>deep</p>${TAG}`);
 });
 
 test.each([
@@ -104,14 +121,14 @@ test("redirects a grant without a trailing slash", async () => {
   expectSecurityHeaders(res);
 });
 
-test("HTML ends with WIDGET_TAG and is otherwise unchanged", async () => {
+test("HTML ends with TAG and is otherwise unchanged", async () => {
   const { call } = await setup();
   const res = await call("");
   expect(res.status).toBe(200);
   expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
-  expect(res.headers.get("content-length")).toBe(String(Buffer.byteLength(PAGE + WIDGET_TAG)));
+  expect(res.headers.get("content-length")).toBe(String(Buffer.byteLength(PAGE + TAG)));
   expect(res.headers.get("accept-ranges")).toBeNull();
-  expect(await bytes(res)).toEqual(Buffer.from(PAGE + WIDGET_TAG));
+  expect(await bytes(res)).toEqual(Buffer.from(PAGE + TAG));
 });
 
 test("HTML ignores Range and is sent whole", async () => {
@@ -119,7 +136,7 @@ test("HTML ignores Range and is sent whole", async () => {
   const res = await call("", { range: "bytes=0-3" });
   expect(res.status).toBe(200);
   expect(res.headers.get("content-range")).toBeNull();
-  expect(await res.text()).toBe(PAGE + WIDGET_TAG);
+  expect(await res.text()).toBe(PAGE + TAG);
 });
 
 test("non-HTML files are byte-identical", async () => {
@@ -217,15 +234,15 @@ test("a grant for artifact A never serves artifact B's file", async () => {
   const { app, publish, call } = await setup();
   const other = await publish([html("index.html", "<p>B</p>"), html("only-b.html", "<p>secret</p>")]);
   expect((await call("only-b.html")).status).toBe(404);
-  expect(await (await call("")).text()).toBe(PAGE + WIDGET_TAG);
+  expect(await (await call("")).text()).toBe(PAGE + TAG);
   expect((await app.request(`${other.base}/data.json`)).status).toBe(404);
-  expect(await (await app.request(`${other.base}/only-b.html`)).text()).toBe(`<p>secret</p>${WIDGET_TAG}`);
+  expect(await (await app.request(`${other.base}/only-b.html`)).text()).toBe(`<p>secret</p>${TAG}`);
 });
 
 test("a grant serves only its own version", async () => {
   const { artifacts, call, slug } = await setup();
   await artifacts.publish(slug, [html("index.html", "<p>v2</p>")], { base: 1, force: false });
-  expect(await (await call("")).text()).toBe(PAGE + WIDGET_TAG);
+  expect(await (await call("")).text()).toBe(PAGE + TAG);
 });
 
 test("checking a grant costs one lookup", async () => {
@@ -307,7 +324,8 @@ test("If-None-Match gives 304 for the content hash, with a suffix for HTML", asy
   const page = (await call("")).headers.get("etag") ?? "";
   const plain = (await call("a.txt")).headers.get("etag") ?? "";
   expect(plain).toMatch(/^"[\da-f]{64}"$/);
-  expect(page).toBe(`${plain.slice(0, -1)}-w"`);
+  const suffix = createHash("sha256").update(TAG).digest("hex").slice(0, 8);
+  expect(page).toBe(`${plain.slice(0, -1)}-${suffix}"`);
 
   for (const match of [page, `W/${page}`, `"x", ${page}`, "*"]) {
     const res = await call("", { "if-none-match": match });
@@ -318,6 +336,15 @@ test("If-None-Match gives 304 for the content hash, with a suffix for HTML", asy
     expectSecurityHeaders(res);
   }
   expect((await call("", { "if-none-match": plain })).status).toBe(200);
+});
+
+test("another widget tag gives HTML another ETag, and other files the same one", async () => {
+  const files = [html("index.html", PAGE), file("a.txt", "text/plain; charset=utf-8", "a")];
+  const here = await setup(files);
+  const moved = await setup(files, "https://moved.example.com");
+  const etag = async (app: typeof here, path: string) => (await app.call(path)).headers.get("etag");
+  expect(await etag(moved, "")).not.toBe(await etag(here, ""));
+  expect(await etag(moved, "a.txt")).toBe(await etag(here, "a.txt"));
 });
 
 async function listen(app: Awaited<ReturnType<typeof setup>>["app"]) {
@@ -336,7 +363,7 @@ test("HEAD has the headers of GET, no body, and reads no content", async () => {
   const read = vi.spyOn(artifacts, "read");
 
   for (const [path, headers, status, length] of [
-    ["", {}, 200, Buffer.byteLength(PAGE + WIDGET_TAG)],
+    ["", {}, 200, Buffer.byteLength(PAGE + TAG)],
     ["video.mp4", {}, 200, VIDEO.length],
     ["video.mp4", { range: "bytes=0-9" }, 206, 10],
   ] as const) {
@@ -394,4 +421,34 @@ test("stops reading when the client disconnects", async () => {
   expect(chunks).toBeLessThan(200);
   expect(log).not.toHaveBeenCalled();
   expect(info).not.toHaveBeenCalled();
+});
+
+test("a failing read breaks the transfer and is logged once", async () => {
+  const large = new Uint8Array(CHUNK_BYTES * 3);
+  const { app, artifacts, base } = await setup([file("large.bin", "application/octet-stream", large)]);
+  const origin = await listen(app);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const unhandled = vi.fn();
+  process.on("unhandledRejection", unhandled);
+  onTestFinished(() => {
+    log.mockRestore();
+    process.off("unhandledRejection", unhandled);
+  });
+  const read = artifacts.read.bind(artifacts);
+  const failure = new Error("chunk gone");
+  vi.spyOn(artifacts, "read").mockImplementation(async function* (...args) {
+    for await (const chunk of read(...args)) {
+      yield chunk;
+      throw failure;
+    }
+  });
+
+  const [res] = await once(get(`${origin}${base}/large.bin`), "response");
+  expect(res.statusCode).toBe(200);
+  expect(res.headers["content-length"]).toBe(String(large.length));
+  await expect(buffer(res)).rejects.toThrow("aborted");
+  expect(res.complete).toBe(false);
+  await sleep(50);
+  expect(log.mock.calls).toEqual([[failure]]);
+  expect(unhandled).not.toHaveBeenCalled();
 });

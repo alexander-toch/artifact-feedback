@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { type Context, Hono } from "hono";
 import type { AppDeps } from "./app.ts";
@@ -6,7 +7,12 @@ import { verifyGrant } from "./tokens.ts";
 
 // Never allow-same-origin: artifacts run arbitrary scripts.
 export const SANDBOX = "allow-scripts allow-forms allow-modals allow-popups allow-downloads";
-export const WIDGET_TAG = '<script src="/widget.js" defer></script>';
+
+const ENTITIES: Record<string, string> = { "&": "&amp;", '"': "&quot;", "<": "&lt;", ">": "&gt;" };
+
+// Absolute, because a <base href> in the artifact would move a relative one to another host.
+export const widgetTag = (publicUrl: string) =>
+  `<script src="${publicUrl.replace(/[&"<>]/g, (c) => ENTITIES[c])}/widget.js" defer></script>`;
 
 const HEADERS = {
   "Content-Security-Policy": `sandbox ${SANDBOX}`,
@@ -43,6 +49,8 @@ function stream(artifacts: Artifacts, file: FileInfo, start: number, end: number
 export function contentRoutes({ config, artifacts }: AppDeps): Hono {
   const content = new Hono();
   const notFound = (c: Context) => c.text("404 Not Found", 404);
+  const widget = widgetTag(config.publicUrl);
+  const widgetHash = createHash("sha256").update(widget).digest("hex").slice(0, 8);
 
   // After next(), so that error responses get the headers too.
   content.use("/c/*", async (c, next) => {
@@ -79,8 +87,8 @@ export function contentRoutes({ config, artifacts }: AppDeps): Hono {
     }
 
     const html = file.contentType.startsWith("text/html");
-    const tail = html ? WIDGET_TAG : "";
-    const etag = `"${file.hash}${html ? "-w" : ""}"`;
+    const tail = html ? widget : "";
+    const etag = `"${file.hash}${html ? `-${widgetHash}` : ""}"`;
     const headers: Record<string, string> = {
       ETag: etag,
       "Cache-Control": html ? "no-cache" : "private, max-age=86400",
