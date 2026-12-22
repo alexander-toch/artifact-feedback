@@ -35,9 +35,9 @@ WORKDIR /app
 COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/generated generated
 COPY --from=build /app/dist dist
-COPY --from=build /app/prisma prisma
-COPY --from=build /app/skill skill
-COPY --from=build /app/package.json /app/LICENSE /app/THIRD_PARTY_LICENSES /app/docker-entrypoint.sh ./
+COPY --from=build --chown=0:0 /app/prisma prisma
+COPY --from=build --chown=0:0 /app/skill skill
+COPY --from=build --chown=0:0 /app/package.json /app/LICENSE /app/THIRD_PARTY_LICENSES /app/docker-entrypoint.sh ./
 # For a container with 512 MB, where Node would otherwise size its heap too large.
 ENV NODE_ENV=production CHECKPOINT_DISABLE=1 NODE_OPTIONS=--max-old-space-size=256
 # The user node, as a number because Kubernetes cannot check a name with runAsNonRoot.

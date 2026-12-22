@@ -17,7 +17,8 @@ trap 'exit 143' TERM INT
 
 data=${DATA_DIR:-/data}
 [ -d "$data" ] || fail "The data directory $data does not exist. Mount a volume there."
-data=$(cd "$data" && pwd)
+# A folder that cannot be entered keeps its given name, and the loop below says why.
+data=$(cd "$data" 2>/dev/null && pwd || printf %s "$data")
 case $data in
   *[#?]*) fail "DATA_DIR must not contain # or ?: $data" ;;
 esac

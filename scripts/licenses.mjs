@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 const read = (path) => readFileSync(path, "utf8");
 
@@ -34,8 +34,11 @@ function namesIn(path) {
   const paths = [...code.matchAll(PNPM_PATH)];
   // The generated client comes without its source map, which is the only complete list of its contents.
   const map = `node_modules/@prisma/client/runtime/${basename(path)}.map`;
-  const { sources } =
-    path.startsWith("generated/") && existsSync(map) ? JSON.parse(read(map)) : { sources: [] };
+  const bundle = path.startsWith("generated/") && basename(dirname(path)) === "runtime";
+  if (bundle && !existsSync(map)) {
+    throw new Error(`${map} is missing, so the licenses of the packages in ${path} cannot be checked`);
+  }
+  const { sources } = bundle ? JSON.parse(read(map)) : { sources: [] };
   const mapped = sources.flatMap((source) => [
     ...source.matchAll(new RegExp(`node_modules/${NAME}/(?!.*node_modules/)`, "g")),
   ]);
