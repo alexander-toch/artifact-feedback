@@ -5,10 +5,13 @@ export const PLACEHOLDER_EMAIL = "reviewer@artifact-feedback.invalid";
 export const GRANT_HEADER = "X-Artifact-Grant";
 export const MAX_NAME = 80;
 
-export type FrameToPage = { type: "af:ready" } | { type: "af:need-name" };
+// The only window message. It brings a MessagePort, which carries everything below.
+export type FrameHello = { type: "af:ready"; grant: string };
+export type FrameToPage = { type: "af:need-name" };
 export type PageToFrame =
   | { type: "af:init"; name: string | null; locale: Locale; color: string | null; write: boolean }
-  | { type: "af:name"; name: string };
+  | { type: "af:name"; name: string }
+  | { type: "af:name-cancelled" };
 
 export type PageData = {
   url: string;

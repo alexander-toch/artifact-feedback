@@ -1,4 +1,5 @@
 import { cleanName, type FrameToPage, type PageData, type PageToFrame } from "../shared.ts";
+import { acceptPort } from "./handshake.ts";
 
 const NAME_KEY = "af:name";
 const POLL_MS = 60_000;
@@ -34,28 +35,38 @@ function showName() {
 // Looked up late: the frame comes after this script in the page.
 const frame = () => document.querySelector("iframe");
 
-// The frame has an opaque origin, which only "*" can address.
-const send = (message: PageToFrame) => frame()?.contentWindow?.postMessage(message, "*");
+// Ends with the document that sent it, so whatever the frame shows next cannot listen.
+let port: MessagePort | undefined;
+const send = (message: PageToFrame) => port?.postMessage(message);
 
-function askName() {
+let frameAsked = false;
+
+function askName(forFrame: boolean) {
   if (dialog.open) return;
+  frameAsked = forFrame;
   nameInput.value = name;
+  dialog.returnValue = "";
   dialog.showModal();
   nameInput.select();
 }
 
-addEventListener("message", (event: MessageEvent<FrameToPage | null>) => {
-  if (event.source !== frame()?.contentWindow || event.origin !== "null") return;
-  if (event.data?.type === "af:ready") {
-    const { locale, color, write } = page;
-    send({ type: "af:init", name: name || null, locale, color, write });
-  } else if (event.data?.type === "af:need-name") {
-    if (name) send({ type: "af:name", name });
-    else askName();
-  }
+function receive({ data }: MessageEvent<FrameToPage | null>) {
+  if (data?.type !== "af:need-name") return;
+  if (name) send({ type: "af:name", name });
+  else askName(true);
+}
+
+addEventListener("message", (event) => {
+  const accepted = acceptPort(event, frame());
+  if (!accepted) return;
+  port?.close();
+  port = accepted;
+  port.onmessage = receive;
+  const { locale, color, write } = page;
+  send({ type: "af:init", name: name || null, locale, color, write });
 });
 
-nameButton.addEventListener("click", askName);
+nameButton.addEventListener("click", () => askName(false));
 element("name-cancel").addEventListener("click", () => dialog.close());
 dialog.addEventListener("submit", (event) => {
   const given = cleanName(nameInput.value);
@@ -65,11 +76,12 @@ dialog.addEventListener("submit", (event) => {
     localStorage.setItem(NAME_KEY, name);
   } catch {}
   showName();
-  send({ type: "af:name", name });
 });
-// The browser returns focus to the name button, but not into the frame.
 dialog.addEventListener("close", () => {
-  if (document.activeElement !== nameButton) frame()?.focus();
+  // The browser returns focus to the name button, but not into the frame.
+  if (frameAsked) frame()?.focus();
+  if (dialog.returnValue === "save") send({ type: "af:name", name });
+  else if (frameAsked) send({ type: "af:name-cancelled" });
 });
 showName();
 

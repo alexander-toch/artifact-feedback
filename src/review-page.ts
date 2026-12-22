@@ -157,7 +157,7 @@ ${versions.toReversed().map(option)}
 <p id="name-hint">${texts.nameHint}</p>
 <div class="actions">
 <button id="name-cancel" class="quiet" type="button">${texts.cancel}</button>
-<button class="primary">${texts.save}</button>
+<button class="primary" value="save">${texts.save}</button>
 </div>
 </form>
 </dialog>
