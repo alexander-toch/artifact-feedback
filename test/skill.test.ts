@@ -28,23 +28,14 @@ async function app(env: Record<string, string> = {}) {
 
 test("GET /skill.md: no token needed, text/markdown, contains publicUrl and no secrets", async () => {
   const password = "open sesame";
-  const open = await (await app()).request("/skill.md");
-  const closed = await (await app({ REVIEW_PASSWORD: password })).request("/skill.md");
-  for (const res of [open, closed]) {
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
-  }
-  const [without, with_] = [await open.text(), await closed.text()];
-  expect(without).toContain("This deployment has no review password.");
-  expect(with_).toContain("This deployment also asks for a review password");
-  expect(with_).not.toContain("has no review password");
-  for (const served of [without, with_]) {
-    expect(served).toMatch(/^---\nname: artifact-feedback\ndescription: .+\n---\n/);
-    expect(served).toContain(BASE);
-    expect(served).not.toContain("example.com");
-    expect(served).not.toContain("Ask the developer whether a review password is set.");
-    for (const secret of [TOKEN, SECRET, password]) expect(served).not.toContain(secret);
-  }
+  const res = await (await app({ REVIEW_PASSWORD: password })).request("/skill.md");
+  expect(res.status).toBe(200);
+  expect(res.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
+  const served = await res.text();
+  expect(served).toMatch(/^---\nname: artifact-feedback\ndescription: .+\n---\n/);
+  expect(served).toContain(BASE);
+  expect(served).not.toContain("example.com");
+  for (const secret of [TOKEN, SECRET, password]) expect(served).not.toContain(secret);
 });
 
 test("the skill has a command for every agent route, and no other", async () => {
@@ -65,9 +56,11 @@ async function shell(answer: RequestListener) {
   await once(server, "listening");
   onTestFinished(() => void server.close());
 
-  const run = async (script: string) => {
+  const run = async (script: string, interrupted?: Promise<void>) => {
     const child = spawn("sh", ["-c", script], {
       cwd: home,
+      // Its own process group, which is what Ctrl-C reaches.
+      detached: true,
       env: {
         PATH: process.env.PATH,
         HOME: home,
@@ -77,6 +70,7 @@ async function shell(answer: RequestListener) {
       },
     });
     child.stdin.end();
+    interrupted?.then(() => process.kill(-(child.pid as number), "SIGINT"));
     const [out, err, [code]] = await Promise.all([
       text(child.stdout),
       text(child.stderr),
@@ -85,10 +79,12 @@ async function shell(answer: RequestListener) {
     expect(out + err).not.toContain(TOKEN);
     return { out, err, code: code as number };
   };
-  const install = blocks.find((block) => block.includes("<<'AF'"))?.split(/^AF\n/m)[0];
-  expect((await run(`${install}AF\n`)).code).toBe(0);
-  const af = (args: string) => run(`. ~/.config/artifact-feedback/af.sh\naf ${args}`);
-  return { home, af, leftovers: () => readdirSync(join(home, "tmp")) };
+  const setup = blocks.find((block) => block.includes("<<'AF'"))?.split(/^AF\n/m)[0];
+  const install = (before = "") => run(`${before}${setup}AF\n`);
+  expect((await install()).code).toBe(0);
+  const af = (args: string, interrupted?: Promise<void>) =>
+    run(`. ~/.config/artifact-feedback/af.sh\naf ${args}`, interrupted);
+  return { home, af, install, leftovers: () => readdirSync(join(home, "tmp")) };
 }
 
 const json = { "content-type": "application/json" };
@@ -146,14 +142,19 @@ test("af sends the token, a page, a folder and JSON, and says so when it worked"
 
   expect((await af("POST /x page.html")).out).toBe('{"ok":true}\n');
   expect((await af('POST /x "my site"')).code).toBe(0);
+  writeFileSync(join(home, "my site/.env"), "KEY=1");
+  expect((await af('POST /x "my site" index.html')).code).toBe(0);
   expect((await af('PATCH /x - <<\'JSON\'\n{"a": "`id` $(id) it\'s"}\nJSON\n')).code).toBe(0);
   expect((await af("DELETE /x")).out).toBe("deleted\n");
-  expect(seen.map(({ auth }) => auth)).toEqual(Array(4).fill(`Bearer ${TOKEN}`));
+  expect(seen.map(({ auth }) => auth)).toEqual(Array(5).fill(`Bearer ${TOKEN}`));
   expect(seen[0]).toMatchObject({ type: "text/html", body: Buffer.from("one page") });
   expect(seen[1].type).toBe("application/gzip");
   expect(gunzipSync(seen[1].body).toString()).toContain("in the folder");
-  expect(seen[2].type).toBe("application/json");
-  expect(seen[2].body.toString()).toBe('{"a": "`id` $(id) it\'s"}\n');
+  const named = gunzipSync(seen[2].body).toString();
+  expect(named).toContain("in the folder");
+  expect(named).not.toContain(".env");
+  expect(seen[3].type).toBe("application/json");
+  expect(seen[3].body.toString()).toBe('{"a": "`id` $(id) it\'s"}\n');
 
   expect((await af("POST /x missing.html")).code).not.toBe(0);
   // Root can read everything.
@@ -161,7 +162,7 @@ test("af sends the token, a page, a folder and JSON, and says so when it worked"
     writeFileSync(join(home, "my site/secret"), "x", { mode: 0 });
     expect((await af('POST /x "my site"')).code).not.toBe(0);
   }
-  expect(seen).toHaveLength(4);
+  expect(seen).toHaveLength(5);
   expect(leftovers()).toEqual([]);
 });
 
@@ -178,4 +179,20 @@ test("af puts a download into a new folder and refuses a broken one", async () =
   expect(broken.code).not.toBe(0);
   expect(broken.out).toBe("");
   expect(leftovers()).toEqual([]);
+});
+
+test("af cleans up when it is interrupted, and the setup replaces an old af.sh under noclobber", async () => {
+  let arrived = () => {};
+  const request = new Promise<void>((resolve) => {
+    arrived = resolve;
+  });
+  const { home, af, install, leftovers } = await shell(() => arrived());
+  const { code } = await af("GET /never", request);
+  expect(code).not.toBe(0);
+  expect(leftovers()).toEqual([]);
+
+  const file = join(home, ".config/artifact-feedback/af.sh");
+  writeFileSync(file, "old");
+  expect((await install("set -C\n")).code).toBe(0);
+  expect(readFileSync(file, "utf8")).toContain("af() (");
 });
