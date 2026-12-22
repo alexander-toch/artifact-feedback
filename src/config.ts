@@ -2,7 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import { extname } from "node:path";
 
 export type Config = {
-  publicUrl: string; // no trailing slash
+  publicUrl: string; // origin only, no trailing slash
   publishToken: string;
   secret: string;
   reviewPassword?: string;
@@ -76,7 +76,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       problems.push("PUBLIC_URL must be an http(s) URL without credentials, query or fragment");
       return "";
     }
-    return url.href.replace(/\/+$/, "");
+    // Content and the widget are addressed from the root of the host.
+    if (url.pathname !== "/") problems.push("PUBLIC_URL must not have a path, only the scheme and host");
+    return url.origin;
   };
 
   const logo = () => {

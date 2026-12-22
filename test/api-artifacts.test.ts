@@ -14,7 +14,7 @@ import { loadConfig } from "../src/config.ts";
 import { testDb } from "./helpers.ts";
 
 const TOKEN = "t".repeat(32);
-const BASE = "https://example.com/review";
+const BASE = "https://example.com";
 const DAY = 86_400_000;
 const auth = { authorization: `Bearer ${TOKEN}` };
 const HTML = "<!doctype html><title>From the page</title><p>Grüße</p>";

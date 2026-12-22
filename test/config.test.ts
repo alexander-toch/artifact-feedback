@@ -15,10 +15,17 @@ test("applies defaults and strips the trailing slash", () => {
   });
 });
 
+test.each(["https://x.test/feedback", "https://x.test/feedback/", "https://x.test//"])(
+  "rejects the path in %s",
+  (url) => {
+    expect(() => loadConfig({ ...base, PUBLIC_URL: url })).toThrow("PUBLIC_URL must not have a path");
+  },
+);
+
 test("reads the optional settings", () => {
   const config = loadConfig({
     ...base,
-    PUBLIC_URL: "http://localhost:3000/feedback/",
+    PUBLIC_URL: "http://localhost:3000/",
     REVIEW_PASSWORD: "hunter2",
     DATA_DIR: "/tmp/af",
     PORT: "3000",
@@ -29,7 +36,7 @@ test("reads the optional settings", () => {
     BRAND_LOGO: "data:image/png;base64,AAAA",
   });
   expect(config).toEqual({
-    publicUrl: "http://localhost:3000/feedback",
+    publicUrl: "http://localhost:3000",
     publishToken: base.PUBLISH_TOKEN,
     secret: base.SECRET,
     reviewPassword: "hunter2",

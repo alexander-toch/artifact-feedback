@@ -2,12 +2,14 @@ import { Hono } from "hono";
 import { apiRoutes } from "./api.ts";
 import type { Artifacts } from "./artifacts.ts";
 import type { Config } from "./config.ts";
+import { contentRoutes } from "./content.ts";
 
 export type AppDeps = { config: Config; artifacts: Artifacts; bodyIdleMs?: number };
 
 export function createApp(deps: AppDeps): Hono {
   const app = new Hono();
   app.get("/healthz", (c) => c.json({ ok: true }));
+  app.route("/", contentRoutes(deps));
   // Everything under /api needs the publish token, so routes that must not are registered above this line.
   app.route("/api", apiRoutes(deps));
   app.notFound((c) =>
