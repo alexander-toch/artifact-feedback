@@ -204,6 +204,19 @@ describe("deleteExpired", () => {
     ]);
   });
 
+  test("content that cannot be removed is logged, and the artifact still counts as deleted", async () => {
+    const { slug } = await artifact(31);
+    await db.$executeRawUnsafe(
+      "CREATE TRIGGER keep BEFORE DELETE ON Blob BEGIN SELECT RAISE(ABORT, 'no'); END",
+    );
+
+    expect(await deleteExpired(a, 30, NOW)).toEqual([slug]);
+
+    expect(errors.mock.calls).toEqual([
+      ["Could not remove the content of a deleted artifact", expect.anything()],
+    ]);
+  });
+
   test("stops between artifacts when told to", async () => {
     await artifact(40);
     await artifact(35);
@@ -227,7 +240,7 @@ describe("sweep", () => {
     await db.blobChunk.create({ data: { hash: "half-uploaded", index: 0, data: "YQ==" } });
     await db.blobChunk.create({ data: { hash: "half-uploaded", index: 1, data: "YQ==" } });
 
-    expect(await a.sweep()).toEqual({ content: 1, chunks: 2, comments: 1 });
+    expect(await a.sweep()).toEqual({ content: 1, chunks: 3, comments: 1 });
 
     expect(await rows()).toEqual({ artifacts: 1, files: 1, blobs: 1, chunks: 1, comments: 1, replies: 1 });
     expect(await db.sitepingFeedback.findFirst({ select: { projectName: true } })).toEqual({
@@ -236,19 +249,78 @@ describe("sweep", () => {
     expect(await a.sweep()).toEqual(nothing);
   });
 
+  const read = async (id: string, path: string) => {
+    const file = await a.file(id, 1, path);
+    if (!file) throw new Error("file missing");
+    const parts = [];
+    for await (const part of a.read(file)) parts.push(part);
+    return Buffer.concat(parts);
+  };
+  const orphans = (count: number) =>
+    db.blobChunk.createMany({
+      data: Array.from({ length: count }, (_, i) => ({ hash: `x${1000 + i}`, index: 0, data: "YQ==" })),
+    });
+
   test("leaves an upload in progress alone", async () => {
     const data = new Uint8Array(4 * CHUNK_BYTES).fill(7);
-    const created = a.create("Big", [html(data)]);
-    while ((await db.blobChunk.count()) === 0) await setImmediate();
+    const created = a.create("Big", [{ ...html("small"), path: "a.html" }, html(data)]);
+    // The first file has its Blob row and no version yet, the second has chunks and no Blob row.
+    while ((await db.blob.count()) === 0 || (await db.blobChunk.count()) < 2) await setImmediate();
 
     expect(await a.sweep()).toEqual(nothing);
 
     const { id } = await created;
-    const file = await a.file(id, 1, "index.html");
-    if (!file) throw new Error("file missing");
-    const parts = [];
-    for await (const part of a.read(file)) parts.push(part);
-    expect(Buffer.concat(parts).equals(data)).toBe(true);
+    expect((await read(id, "a.html")).toString()).toBe("small");
+    expect((await read(id, "index.html")).equals(data)).toBe(true);
+  });
+
+  test("finds leftovers beyond the first page", async () => {
+    const { id } = await a.create("Live", [html("live")]);
+    const names = Array.from({ length: 1001 }, (_, i) => `x${1000 + i}`);
+    await db.blob.createMany({ data: names.map((hash) => ({ hash: `u${hash}`, size: 1 })) });
+    await orphans(names.length);
+    await db.sitepingFeedback.createMany({
+      data: names.map((name) => ({
+        projectName: name,
+        clientId: name,
+        type: "bug",
+        message: "Gone",
+        url: "/",
+        viewport: "1x1",
+        userAgent: "",
+        authorName: "Ann",
+        authorEmail: "ann@x.test",
+      })),
+    });
+
+    expect(await a.sweep()).toEqual({ content: 1001, chunks: 1001, comments: 1001 });
+
+    expect(await rows()).toMatchObject({ artifacts: 1, blobs: 1, chunks: 1, comments: 0 });
+    expect((await read(id, "index.html")).toString()).toBe("live");
+  });
+
+  test("lets an upload in between two batches", async () => {
+    await orphans(200);
+    let finished = false;
+    const swept = a.sweep().finally(() => (finished = true));
+    while ((await db.blobChunk.count()) === 200) await setImmediate();
+
+    await a.create("Meanwhile", [html("meanwhile")]);
+
+    expect(finished).toBe(false);
+    expect(await swept).toEqual({ ...nothing, chunks: 200 });
+  });
+
+  test("stops between batches when told to", async () => {
+    await orphans(200);
+    const stop = new AbortController();
+    const swept = a.sweep(stop.signal);
+    while ((await db.blobChunk.count()) === 200) await setImmediate();
+    stop.abort();
+
+    const { chunks } = await swept;
+    expect(chunks).toBeLessThan(200);
+    expect(await db.blobChunk.count()).toBe(200 - chunks);
   });
 });
 
@@ -284,26 +356,30 @@ describe("startExpiry", () => {
     ]);
   });
 
-  test("first runs 10 minutes after the start, then every hour", async () => {
+  test("first runs 10 minutes after the start, then every hour, and sweeps only once", async () => {
     fakeTimers();
     const list = vi.spyOn(a, "list").mockResolvedValue([]);
     const sweep = vi.spyOn(a, "sweep").mockResolvedValue({ content: 0, chunks: 0, comments: 0 });
 
     const stop = startExpiry(a, 30);
+    // Called once at the start, to count what is due.
     await vi.advanceTimersByTimeAsync(10 * MINUTE - 1);
+    expect(list).toHaveBeenCalledTimes(1);
     expect(sweep).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
+    expect(list).toHaveBeenCalledTimes(2);
     expect(sweep).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(HOUR - 1);
-    expect(sweep).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(1);
-    expect(sweep).toHaveBeenCalledTimes(2);
+    expect(list).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(3 * HOUR);
+    expect(list).toHaveBeenCalledTimes(6);
+    expect(sweep).toHaveBeenCalledTimes(1);
 
     await stop();
     await vi.advanceTimersByTimeAsync(3 * HOUR);
-    expect(sweep).toHaveBeenCalledTimes(2);
-    // Once more at the start, to count what is due.
-    expect(list).toHaveBeenCalledTimes(3);
+    expect(list).toHaveBeenCalledTimes(6);
   });
 
   test("stopping before the first run cancels it", async () => {
@@ -349,9 +425,38 @@ describe("startExpiry", () => {
       "Could not count expired artifacts",
       "Expiry run failed",
     ]);
-    await vi.advanceTimersByTimeAsync(HOUR);
     expect(sweep).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(HOUR);
     expect(list).toHaveBeenCalledTimes(3);
+    await stop();
+  });
+
+  test("a failed sweep is logged and not tried again before the next start", async () => {
+    fakeTimers();
+    vi.spyOn(a, "list").mockResolvedValue([]);
+    const sweep = vi.spyOn(a, "sweep").mockRejectedValue(new Error("locked"));
+
+    const stop = startExpiry(a, 30);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE + 3 * HOUR);
+
+    expect(sweep).toHaveBeenCalledTimes(1);
+    expect(errors.mock.calls).toEqual([["Sweep failed", expect.any(Error)]]);
+    await stop();
+  });
+
+  test("stopping tells a running sweep to stop", async () => {
+    fakeTimers();
+    vi.spyOn(a, "list").mockResolvedValue([]);
+    const nothing = { content: 0, chunks: 0, comments: 0 };
+    const sweep = vi
+      .spyOn(a, "sweep")
+      .mockImplementation(
+        (signal) => new Promise((resolve) => signal?.addEventListener("abort", () => resolve(nothing))),
+      );
+
+    const stop = startExpiry(a, 30);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    expect(sweep).toHaveBeenCalledTimes(1);
     await stop();
   });
 

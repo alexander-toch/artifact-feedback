@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { PrismaStore } from "@siteping/adapter-prisma";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { Artifacts, CHUNK_BYTES, NotFound, Outdated, type StoredFile } from "../src/artifacts.ts";
 import type { Db } from "../src/db.ts";
 import { testDb } from "./helpers.ts";
@@ -233,6 +233,47 @@ test("a publish that fails leaves no version behind", async () => {
   );
   await expect(a.publish(slug, [html("2")], { base: 1, force: false })).rejects.toThrow();
   expect((await a.get(slug)).latest).toBe(1);
+});
+
+const stored = async () => [await db.blob.count(), await db.blobChunk.count()];
+const bigAndSmall = [html("small", "a.html"), html(new Uint8Array(4 * CHUNK_BYTES))];
+
+test.each([
+  ["a chunk", `BEFORE INSERT ON BlobChunk WHEN new."index" = 2`],
+  ["the version", "BEFORE INSERT ON Version"],
+])("a failure while storing %s leaves none of the upload's content behind", async (_, when) => {
+  const { slug } = await a.create("Kept", [html("kept")]);
+  await db.$executeRawUnsafe(`CREATE TRIGGER fail ${when} BEGIN SELECT RAISE(ABORT, 'no room'); END`);
+
+  await expect(a.create("New", bigAndSmall)).rejects.toThrow();
+  await expect(a.publish(slug, bigAndSmall, { base: 1, force: false })).rejects.toThrow();
+
+  expect(await stored()).toEqual([1, 1]);
+});
+
+test("a full disk leaves none of the upload behind", async () => {
+  await a.create("Kept", [html("kept")]);
+  const [{ page_count }] = await db.$queryRawUnsafe<[{ page_count: bigint }]>("PRAGMA page_count");
+  // Room for one chunk of the four.
+  await db.$queryRawUnsafe(`PRAGMA max_page_count = ${Number(page_count) + 100}`);
+
+  await expect(a.create("Big", [html(new Uint8Array(4 * CHUNK_BYTES))])).rejects.toThrow(/full/);
+
+  expect(await stored()).toEqual([1, 1]);
+});
+
+test("a cleanup that fails too is logged and the upload's own error stays", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  await db.$executeRawUnsafe(
+    "CREATE TRIGGER keep BEFORE DELETE ON BlobChunk BEGIN SELECT RAISE(ABORT, 'no'); END",
+  );
+  const [{ page_count }] = await db.$queryRawUnsafe<[{ page_count: bigint }]>("PRAGMA page_count");
+  await db.$queryRawUnsafe(`PRAGMA max_page_count = ${Number(page_count) + 100}`);
+
+  await expect(a.create("Big", [html(new Uint8Array(4 * CHUNK_BYTES))])).rejects.toThrow(/full/);
+
+  expect(errors.mock.calls).toEqual([["Could not remove the content of a failed upload", expect.anything()]]);
+  errors.mockRestore();
 });
 
 test("file and files describe the content", async () => {

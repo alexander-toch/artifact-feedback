@@ -8,7 +8,7 @@ const RUN_EVERY_MS = 3_600_000;
 // Time to undo a wrong setting, to set the clock, and for the old instance of a deploy to stop.
 const FIRST_RUN_MS = 600_000;
 
-// Null: never. The API's expiresAt and the deletion both come from here, so they cannot disagree.
+// Null: never. The API's expiresAt and the deletion both use it.
 export function expiresAt(artifact: Expirable, defaultDays: number | undefined): Date | null {
   const days = artifact.expireAfterDays ?? defaultDays;
   return days ? new Date(artifact.lastActivityAt.getTime() + days * DAY_MS) : null;
@@ -55,31 +55,33 @@ async function announce(artifacts: Artifacts, defaultDays: number | undefined, i
   console.log(on + due);
 }
 
-// The returned function stops the timers at once and resolves when a running step has finished.
+// Expiry runs hourly, the sweep once per start. The returned function stops both and waits for a step.
 export function startExpiry(
   artifacts: Artifacts,
   defaultDays: number | undefined,
   firstRunMs = FIRST_RUN_MS,
 ): () => Promise<void> {
   const stopped = new AbortController();
-  let running: Promise<void> | undefined;
+  let running: Promise<unknown> | undefined;
 
-  const run = async () => {
+  const expire = () =>
+    deleteExpired(artifacts, defaultDays, new Date(), stopped.signal).catch((error) =>
+      console.error("Expiry run failed", error),
+    );
+  const sweep = async () => {
     try {
-      await deleteExpired(artifacts, defaultDays, new Date(), stopped.signal);
-      if (stopped.signal.aborted) return;
-      const { content, chunks, comments } = await artifacts.sweep();
+      const { content, chunks, comments } = await artifacts.sweep(stopped.signal);
       if (content || chunks || comments) {
         console.log(
           `Removed leftovers: ${content} unused files, ${chunks} content chunks, ${comments} comments`,
         );
       }
     } catch (error) {
-      console.error("Expiry run failed", error);
+      console.error("Sweep failed", error);
     }
   };
-  const start = () => {
-    running ??= run().finally(() => {
+  const start = (step: () => Promise<unknown>) => {
+    running ??= step().finally(() => {
       running = undefined;
     });
   };
@@ -89,8 +91,11 @@ export function startExpiry(
   );
   let hourly: NodeJS.Timeout | undefined;
   const first = setTimeout(() => {
-    start();
-    hourly = setInterval(start, RUN_EVERY_MS).unref();
+    start(async () => {
+      await expire();
+      if (!stopped.signal.aborted) await sweep();
+    });
+    hourly = setInterval(() => start(expire), RUN_EVERY_MS).unref();
   }, firstRunMs).unref();
   return async () => {
     stopped.abort();
