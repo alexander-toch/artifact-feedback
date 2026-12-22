@@ -20,6 +20,7 @@ test.each(Object.entries(LABELS))("%s labels lose the library's name", async (lo
   expect(withoutLibraryName(texts["fab.aria"] ?? "")).toBe(menu);
   expect(withoutLibraryName(`${texts["fab.aria"]}, 3`)).toBe(`${menu}, 3`);
   expect(withoutLibraryName(texts["panel.ariaLabel"] ?? "")).toBe(panel);
+  for (const plain of [menu, panel]) expect(withoutLibraryName(plain)).toBe(plain);
   // Any other text with the name would need a look at how it reads without it.
   const named = Object.keys(texts).filter((key) => /siteping/i.test(texts[key as keyof typeof texts] ?? ""));
   expect(named.sort()).toEqual(["fab.aria", "panel.ariaLabel"]);

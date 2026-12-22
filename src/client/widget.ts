@@ -54,8 +54,11 @@ function tidy(root: ShadowRoot, write: boolean): void {
     for (const key of root.querySelectorAll(".sp-kbd")) {
       if (shortcuts.includes(key.textContent)) key.closest(".sp-shortcuts-row")?.remove();
     }
-    for (const named of root.querySelectorAll('[aria-label*="Siteping"]')) {
-      named.ariaLabel = withoutLibraryName(named.ariaLabel ?? "");
+    // Only these two: the labels of comments contain what reviewers wrote.
+    for (const part of root.querySelectorAll(".sp-fab, .sp-panel")) {
+      const plain = withoutLibraryName(part.ariaLabel ?? "");
+      // Every write runs this again.
+      if (plain !== part.ariaLabel) part.ariaLabel = plain;
     }
   };
   run();
@@ -164,8 +167,10 @@ function start(
 
 function connect(page: Window): void {
   // A router in the artifact may have replaced the address already, but not the record of the page load.
-  const loaded = performance?.getEntriesByType?.("navigation")?.[0]?.name ?? location.href;
-  const access = readGrant(new URL(loaded).pathname);
+  const access = readGrant(
+    () => performance.getEntriesByType("navigation")[0].name,
+    () => location.href,
+  );
   const { port1, port2 } = new MessageChannel();
   port1.onmessage = ({ data }: MessageEvent<PageToFrame>) => {
     if (data.type !== "af:init") return;

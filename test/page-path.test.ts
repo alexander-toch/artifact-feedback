@@ -34,9 +34,24 @@ test("the grant and its artifact are read from the address", () => {
     version: 2,
     write: true,
   });
-  expect(readGrant(`/c/${grant}/sub/page.html`)).toEqual({ grant, artifactId: "cm4abc" });
+  const address = `https://review.test/c/${grant}/sub/page.html`;
+  expect(readGrant(() => address)).toEqual({ grant, artifactId: "cm4abc" });
+
+  // An artifact can replace what the browser says about the page load.
+  for (const other of ["https://cdn.test/lib/app.js", "https://cdn.test/c/MTIz/x.js", "/no/address"]) {
+    expect(
+      readGrant(
+        () => other,
+        () => address,
+      ).grant,
+    ).toBe(grant);
+  }
+  const broken = () => {
+    throw new TypeError("performance is null");
+  };
+  expect(readGrant(broken, () => address).grant).toBe(grant);
 });
 
 test.each(["/", "/c/", "/c/nonsense/index.html"])("%s has no readable grant", (pathname) =>
-  expect(() => readGrant(pathname)).toThrow(),
+  expect(() => readGrant(() => `https://review.test${pathname}`)).toThrow(),
 );

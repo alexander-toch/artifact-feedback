@@ -8,8 +8,17 @@ export function pagePath(pathname: string, hash: string, grant: string): string 
   return (path + route).slice(0, MAX_URL);
 }
 
-export function readGrant(pathname: string): { grant: string; artifactId: string } {
-  const grant = pathname.split("/")[2];
-  const payload = grant.split(".")[0].replaceAll("-", "+").replaceAll("_", "/");
-  return { grant, artifactId: JSON.parse(atob(payload)).artifactId };
+// From the first of these addresses that has one.
+export function readGrant(...addresses: (() => string)[]): { grant: string; artifactId: string } {
+  for (const address of addresses) {
+    try {
+      const grant = new URL(address()).pathname.split("/")[2];
+      const payload = grant.split(".")[0].replaceAll("-", "+").replaceAll("_", "/");
+      const { artifactId } = JSON.parse(atob(payload));
+      if (typeof artifactId === "string") return { grant, artifactId };
+    } catch {
+      // Not an address of this artifact.
+    }
+  }
+  throw new Error("The address has no grant");
 }
