@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 
@@ -37,11 +37,26 @@ await Promise.all([
   }),
 ]);
 
+const licensesOf = (names) => {
+  const texts = names.map((name) => {
+    // Published without a license file, from the same repository as the widget.
+    const folder = `node_modules/${name === "@siteping/server" ? "@siteping/widget" : name}`;
+    const files = readdirSync(folder).filter((file) => /^(licen[cs]e|notice|copying)/i.test(file));
+    if (files.length === 0) throw new Error(`${name} has no license file`);
+    return [name, ...files.map((file) => readFileSync(`${folder}/${file}`, "utf8").trim())].join("\n\n");
+  });
+  return `${texts.join("\n\n\n")}\n`;
+};
+
 // @siteping/widget contains @medv/finder.
-const licenses = ["@siteping/widget", "@medv/finder"].map(
-  (name) => `${name}\n\n${readFileSync(`node_modules/${name}/LICENSE`, "utf8").trim()}\n`,
-);
-writeFileSync("dist/public/widget.js.LEGAL.txt", licenses.join("\n\n"));
+const inWidget = ["@siteping/widget", "@medv/finder"];
+writeFileSync("dist/public/widget.js.LEGAL.txt", licensesOf(inWidget));
+
+const { packages } = JSON.parse(readFileSync("package-lock.json", "utf8"));
+const production = Object.entries(packages)
+  .filter(([path, { dev, optional, devOptional }]) => path && !dev && !optional && !devOptional)
+  .map(([path]) => path.replace("node_modules/", ""));
+writeFileSync("dist/THIRD_PARTY_LICENSES", licensesOf([...production, ...inWidget]));
 
 const size = gzipSync(readFileSync("dist/public/widget.js"), { level: 9 }).length;
 console.log(`dist/public/widget.js: ${(size / 1024).toFixed(1)} KB gzip`);

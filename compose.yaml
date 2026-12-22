@@ -1,0 +1,22 @@
+name: artifact-feedback
+
+services:
+  server:
+    build: .
+    image: artifact-feedback:dev
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      PUBLIC_URL: http://localhost:8080
+      # Public example values, only for trying it out on your own machine.
+      PUBLISH_TOKEN: local-only-publish-token-not-for-deployment
+      SECRET: local-only-secret-not-for-deployment
+    volumes: ["data:/data"]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    stop_grace_period: 15s
+
+volumes:
+  data:
