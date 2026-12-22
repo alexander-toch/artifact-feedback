@@ -1,6 +1,8 @@
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
+import { Artifacts } from "./artifacts.ts";
 import { type Config, ConfigError, loadConfig } from "./config.ts";
+import { openDb } from "./db.ts";
 
 let config: Config;
 try {
@@ -11,6 +13,8 @@ try {
   process.exit(1);
 }
 
-serve({ fetch: createApp({ config }).fetch, port: config.port }, ({ port }) => {
+const artifacts = new Artifacts(await openDb(config.dataDir));
+
+serve({ fetch: createApp({ config, artifacts }).fetch, port: config.port }, ({ port }) => {
   console.log(`Listening on port ${port}`);
 });

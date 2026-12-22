@@ -11,7 +11,7 @@
   "scripts": {
     "postinstall": "npm run generate",
     "generate": "CHECKPOINT_DISABLE=1 prisma generate --schema prisma/sqlite/schema.prisma",
-    "dev": "node --watch src/server.ts",
+    "dev": "export DATA_DIR=\"${DATA_DIR:-./data}\" && mkdir -p \"$DATA_DIR\" && CHECKPOINT_DISABLE=1 DATABASE_URL=\"file:$(cd \"$DATA_DIR\" && pwd)/artifacts.db\" prisma migrate deploy --schema prisma/sqlite/schema.prisma && node --watch src/server.ts",
     "build": "node scripts/build.mjs",
     "lint": "biome check .",
     "typecheck": "tsc",
