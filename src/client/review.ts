@@ -57,7 +57,7 @@ function receive({ data }: MessageEvent<FrameToPage | null>) {
   if (data?.type !== "af:need-name") return;
   if (name) send({ type: "af:name", name });
   // Otherwise an artifact that asks again at once could keep the dialog open for good.
-  else if (Date.now() < quietUntil) send({ type: "af:name-cancelled" });
+  else if (performance.now() < quietUntil) send({ type: "af:name-cancelled" });
   else askName(true);
 }
 
@@ -87,7 +87,7 @@ dialog.addEventListener("close", () => {
   if (frameAsked) frame()?.focus();
   if (dialog.returnValue === "save") send({ type: "af:name", name });
   else if (frameAsked) {
-    quietUntil = Date.now() + QUIET_MS;
+    quietUntil = performance.now() + QUIET_MS;
     send({ type: "af:name-cancelled" });
   }
 });
@@ -103,11 +103,12 @@ if (versions) {
     short.textContent = `v${version}`;
   };
 
+  const reset = () => show(String(page.version));
+
   const openChosen = () => {
     const chosen = versions.value;
     if (chosen === String(page.version)) return;
-    // Going back can restore this page as it was left.
-    show(String(page.version));
+    reset();
     location.assign(Number(chosen) === page.latest ? page.url : `${page.url}?v=${chosen}`);
   };
 
@@ -117,14 +118,17 @@ if (versions) {
       event.preventDefault();
       openChosen();
     }
+    if (key === "Escape") reset();
     keyAt = key === "Enter" || key === " " || key === "Tab" ? Number.NEGATIVE_INFINITY : event.timeStamp;
   });
   versions.addEventListener("change", (event) => {
-    // In a closed list every key press is a change, so those wait for Enter or for leaving the list.
+    // In a closed list every key press is a change, so those wait for Enter.
     if (event.timeStamp - keyAt < SAME_KEY_PRESS_MS) show(versions.value);
     else openChosen();
   });
-  versions.addEventListener("blur", openChosen);
+  versions.addEventListener("blur", reset);
+  // Going back can restore the list as it was left.
+  addEventListener("pageshow", reset);
 }
 
 load.addEventListener("click", () => location.assign(page.url));

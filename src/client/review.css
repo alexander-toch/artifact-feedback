@@ -49,6 +49,7 @@ iframe:focus-visible {
 
 .bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0 16px;
   min-height: 48px;
@@ -56,10 +57,12 @@ iframe:focus-visible {
   border-bottom: 1px solid var(--line);
 }
 
+/* The notes come last in the bar and wrap below it before the title gets narrower than this. */
 .bar h1 {
-  flex: 1;
+  flex: 1 1 160px;
   min-width: 0;
   overflow: hidden;
+  line-height: 47px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -70,7 +73,7 @@ iframe:focus-visible {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  max-width: 40%;
+  max-width: 25%;
   color: var(--muted);
 }
 
@@ -106,11 +109,13 @@ iframe:focus-visible {
   display: flex;
   align-items: center;
   gap: 12px;
+  min-height: 40px;
 }
 
 /* Out of the layout but still rendered: screen readers must know the status before it gets its text. */
 .notes:not(:has(.note, #load:not([hidden]))) {
   position: absolute;
+  width: auto;
 }
 
 .note {
@@ -282,13 +287,12 @@ dialog p {
 
 @media (width < 720px) {
   .bar {
-    flex-wrap: wrap;
     gap: 0 12px;
     padding: 0 12px;
   }
 
   .bar h1 {
-    line-height: 47px;
+    flex-basis: 0;
   }
 
   .bar .brand:not(:last-child) {
@@ -302,6 +306,7 @@ dialog p {
 
   .bar .brand:not(:last-child) img + span {
     position: absolute;
+    width: 1px;
     clip-path: inset(50%);
   }
 
