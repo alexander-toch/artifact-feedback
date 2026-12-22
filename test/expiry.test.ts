@@ -39,7 +39,7 @@ async function artifact(idle: number, expireAfterDays: number | null = null, tit
   return { id, slug };
 }
 
-async function comment(projectName: string) {
+async function comment(projectName: string, at = ago(40), repliedAt = at) {
   const store = new PrismaStore(db);
   const feedback = await store.createFeedback({
     projectName,
@@ -61,6 +61,9 @@ async function comment(projectName: string) {
     authorEmail: "bob@x.test",
     authorRole: "client",
   });
+  // Stored without the touch that the comment routes run afterwards.
+  await db.sitepingFeedback.update({ where: { id: feedback.id }, data: { createdAt: at } });
+  await db.sitepingComment.updateMany({ where: { feedbackId: feedback.id }, data: { createdAt: repliedAt } });
 }
 
 const slugs = async () => (await a.list()).map((entry) => entry.slug).sort();
@@ -154,6 +157,28 @@ describe("deleteExpired", () => {
     expect(await slugs()).toEqual([slug]);
   });
 
+  test.each([
+    ["comment", ago(29), ago(40)],
+    ["reply", ago(40), ago(29)],
+  ])("a %s stored before its touch has run keeps the artifact", async (_, commented, replied) => {
+    const { id, slug } = await artifact(31);
+    await comment(id, commented, replied);
+
+    expect(await deleteExpired(a, 30, NOW)).toEqual([]);
+    expect(await slugs()).toEqual([slug]);
+    expect(await rows()).toMatchObject({ comments: 1, replies: 1 });
+  });
+
+  test("comments of another artifact and ones at the cutoff keep nothing", async () => {
+    const old = await artifact(31);
+    const other = await artifact(1);
+    await comment(old.id, ago(30));
+    await comment(other.id, ago(1));
+
+    expect(await deleteExpired(a, 30, NOW)).toEqual([old.slug]);
+    expect(await slugs()).toEqual([other.slug]);
+  });
+
   test("a publish that is running when the artifact is due keeps it", async () => {
     const { slug } = await artifact(31);
     const published = a.publish(slug, [html(new Uint8Array(4 * CHUNK_BYTES))], { base: 1, force: false });
@@ -228,53 +253,120 @@ describe("sweep", () => {
 });
 
 describe("startExpiry", () => {
+  const MINUTE = 60_000;
   const orphan = (hash: string) => db.blobChunk.create({ data: { hash, index: 0, data: "YQ==" } });
-  const idle = async () => {
-    await a.create("Idle", [html("idle")]);
-    await db.artifact.updateMany({ data: { lastActivityAt: new Date(Date.now() - 31 * DAY) } });
+  // startExpiry reads the real clock, not NOW.
+  const idle = async (days: number, expireAfterDays: number | null = null) => {
+    const { id } = await a.create(`Secret ${days}`, [html(`${days} ${expireAfterDays}`)]);
+    const lastActivityAt = new Date(Date.now() - days * DAY);
+    await db.artifact.update({ where: { id }, data: { lastActivityAt, expireAfterDays } });
   };
+  const lines = () => log.mock.calls.map(([line]) => line);
+  const fakeTimers = () =>
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval"] });
 
-  test("runs at once, deletes and sweeps, and logs only what was removed", async () => {
-    await idle();
+  test("deletes and sweeps after the delay, not at the start", async () => {
+    await idle(31);
     await orphan("left");
 
-    const stop = startExpiry(a, 30);
-    await vi.waitFor(async () => expect(await rows()).toMatchObject({ artifacts: 0, chunks: 0 }));
+    const stop = startExpiry(a, 30, 300);
+    await vi.waitFor(() => expect(log).toHaveBeenCalled());
+    expect(await rows()).toMatchObject({ artifacts: 1, chunks: 2 });
+    await vi.waitFor(async () => expect(await rows()).toMatchObject({ artifacts: 0, chunks: 0 }), {
+      timeout: 3000,
+    });
     await stop();
 
-    expect(log.mock.calls.map(([line]) => line)).toEqual([
+    expect(lines()).toEqual([
+      expect.stringMatching(/^Expiry is on \(30 days\)\. 1 artifact is due /),
       expect.stringMatching(/^Deleted artifact /),
       "Removed leftovers: 0 unused files, 1 content chunks, 0 comments",
     ]);
   });
 
-  test("runs again every hour, also after a failed run", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const list = vi.spyOn(a, "list").mockRejectedValueOnce(new Error("database is locked"));
-    const stop = startExpiry(a, 30);
-    await vi.waitFor(() => expect(errors).toHaveBeenCalledWith("Expiry run failed", expect.any(Error)));
+  test("first runs 10 minutes after the start, then every hour", async () => {
+    fakeTimers();
+    const list = vi.spyOn(a, "list").mockResolvedValue([]);
+    const sweep = vi.spyOn(a, "sweep").mockResolvedValue({ content: 0, chunks: 0, comments: 0 });
 
-    await idle();
-    await vi.advanceTimersByTimeAsync(HOUR);
-    await vi.waitFor(async () => expect(await rows()).toMatchObject({ artifacts: 0 }));
-    expect(list).toHaveBeenCalledTimes(2);
+    const stop = startExpiry(a, 30);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE - 1);
+    expect(sweep).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sweep).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(HOUR - 1);
+    expect(sweep).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sweep).toHaveBeenCalledTimes(2);
 
     await stop();
     await vi.advanceTimersByTimeAsync(3 * HOUR);
-    expect(list).toHaveBeenCalledTimes(2);
+    expect(sweep).toHaveBeenCalledTimes(2);
+    // Once more at the start, to count what is due.
+    expect(list).toHaveBeenCalledTimes(3);
+  });
+
+  test("stopping before the first run cancels it", async () => {
+    fakeTimers();
+    const sweep = vi.spyOn(a, "sweep");
+    await startExpiry(a, 30)();
+    await vi.advanceTimersByTimeAsync(3 * HOUR);
+    expect(sweep).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [30, [31, 40, 50, 1], "Expiry is on (30 days). 3 artifacts are due and will be deleted in 10 minutes."],
+    [30, [31], "Expiry is on (30 days). 1 artifact is due and will be deleted in 10 minutes."],
+    [30, [1], "Expiry is on (30 days). No artifacts are due."],
+  ])("with %i days and artifacts idle for %j it says so", async (days, idleDays, line) => {
+    for (const each of idleDays) await idle(each);
+    await startExpiry(a, days)();
+    expect(lines()).toEqual([line]);
+  });
+
+  test("with expiry off it counts artifacts with their own limit, and else says nothing", async () => {
+    await idle(3650);
+    await startExpiry(a, undefined)();
+    expect(lines()).toEqual([]);
+
+    await idle(8, 7);
+    await startExpiry(a, undefined)();
+    expect(lines()).toEqual(["1 artifact is due and will be deleted in 10 minutes."]);
+  });
+
+  test("goes on after a failed count and a failed run", async () => {
+    fakeTimers();
+    const list = vi
+      .spyOn(a, "list")
+      .mockRejectedValueOnce(new Error("locked"))
+      .mockRejectedValueOnce(new Error("locked"))
+      .mockResolvedValue([]);
+    const sweep = vi.spyOn(a, "sweep").mockResolvedValue({ content: 0, chunks: 0, comments: 0 });
+
+    const stop = startExpiry(a, 30);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    expect(errors.mock.calls.map(([line]) => line)).toEqual([
+      "Could not count expired artifacts",
+      "Expiry run failed",
+    ]);
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(sweep).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledTimes(3);
+    await stop();
   });
 
   test("never starts a run while one is running, and stopping waits for it", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    fakeTimers();
     let finish = () => {};
     const list = vi
       .spyOn(a, "list")
+      .mockResolvedValueOnce([])
       .mockImplementation(() => new Promise((resolve) => (finish = () => resolve([]))));
     const sweep = vi.spyOn(a, "sweep");
 
     const stop = startExpiry(a, 30);
     await vi.advanceTimersByTimeAsync(3 * HOUR);
-    expect(list).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledTimes(2);
 
     let stopped = false;
     const stopping = stop().then(() => (stopped = true));

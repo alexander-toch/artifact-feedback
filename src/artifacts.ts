@@ -202,6 +202,14 @@ export class Artifacts {
         async (tx) => {
           const artifact = await tx.artifact.findUnique({ where: { slug } });
           if (!artifact || !due(artifact)) return null;
+          // A comment or reply is stored before its touch runs.
+          const [{ at }] = await tx.$queryRaw<[{ at: string | null }]>`
+            SELECT MAX(at) AS at FROM (
+              SELECT createdAt AS at FROM SitepingFeedback WHERE projectName = ${artifact.id}
+              UNION ALL
+              SELECT c.createdAt FROM SitepingFeedback f JOIN SitepingComment c ON c.feedbackId = f.id
+              WHERE f.projectName = ${artifact.id})`;
+          if (at && !due({ ...artifact, lastActivityAt: new Date(at) })) return null;
           await tx.sitepingFeedback.deleteMany({ where: { projectName: artifact.id } });
           await tx.artifact.delete({ where: { id: artifact.id } });
           return artifact;

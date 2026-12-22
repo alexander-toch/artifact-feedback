@@ -5,6 +5,8 @@ export type Expirable = { expireAfterDays: number | null; lastActivityAt: Date }
 
 const DAY_MS = 86_400_000;
 const RUN_EVERY_MS = 3_600_000;
+// Time to undo a wrong setting, to set the clock, and for the old instance of a deploy to stop.
+const FIRST_RUN_MS = 600_000;
 
 // Null: never. The API's expiresAt and the deletion both come from here, so they cannot disagree.
 export function expiresAt(artifact: Expirable, defaultDays: number | undefined): Date | null {
@@ -12,16 +14,18 @@ export function expiresAt(artifact: Expirable, defaultDays: number | undefined):
   return days ? new Date(artifact.lastActivityAt.getTime() + days * DAY_MS) : null;
 }
 
+const dueBy = (defaultDays: number | undefined, now: Date) => (artifact: Expirable) => {
+  const at = expiresAt(artifact, defaultDays);
+  return at !== null && at <= now;
+};
+
 export async function deleteExpired(
   artifacts: Artifacts,
   defaultDays: number | undefined,
   now: Date,
   signal?: AbortSignal,
 ): Promise<string[]> {
-  const due = (artifact: Expirable) => {
-    const at = expiresAt(artifact, defaultDays);
-    return at !== null && at <= now;
-  };
+  const due = dueBy(defaultDays, now);
   const deleted: string[] = [];
   for (const { slug } of (await artifacts.list()).filter(due)) {
     // SQLite calls are synchronous, so many deletions in a row would block every request.
@@ -40,8 +44,23 @@ export async function deleteExpired(
   return deleted;
 }
 
-// The returned function stops the timer at once and resolves when a running step has finished.
-export function startExpiry(artifacts: Artifacts, defaultDays: number | undefined): () => Promise<void> {
+async function announce(artifacts: Artifacts, defaultDays: number | undefined, inMs: number): Promise<void> {
+  const count = (await artifacts.list()).filter(dueBy(defaultDays, new Date())).length;
+  if (!count && !defaultDays) return;
+  const on = defaultDays ? `Expiry is on (${defaultDays} days). ` : "";
+  const subject = count === 1 ? "1 artifact is" : `${count} artifacts are`;
+  const due = count
+    ? `${subject} due and will be deleted in ${Math.ceil(inMs / 60_000)} minutes.`
+    : "No artifacts are due.";
+  console.log(on + due);
+}
+
+// The returned function stops the timers at once and resolves when a running step has finished.
+export function startExpiry(
+  artifacts: Artifacts,
+  defaultDays: number | undefined,
+  firstRunMs = FIRST_RUN_MS,
+): () => Promise<void> {
   const stopped = new AbortController();
   let running: Promise<void> | undefined;
 
@@ -65,11 +84,18 @@ export function startExpiry(artifacts: Artifacts, defaultDays: number | undefine
     });
   };
 
-  start();
-  const timer = setInterval(start, RUN_EVERY_MS).unref();
+  const announced = announce(artifacts, defaultDays, firstRunMs).catch((error) =>
+    console.error("Could not count expired artifacts", error),
+  );
+  let hourly: NodeJS.Timeout | undefined;
+  const first = setTimeout(() => {
+    start();
+    hourly = setInterval(start, RUN_EVERY_MS).unref();
+  }, firstRunMs).unref();
   return async () => {
     stopped.abort();
-    clearInterval(timer);
-    await running;
+    clearTimeout(first);
+    clearInterval(hourly);
+    await Promise.all([announced, running]);
   };
 }
