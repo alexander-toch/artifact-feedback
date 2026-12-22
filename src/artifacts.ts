@@ -195,6 +195,14 @@ export class Artifacts {
     }
   }
 
+  async countComments(id: string): Promise<number> {
+    const [{ total }] = await this.#db.$queryRaw<[{ total: bigint }]>`
+      SELECT (SELECT COUNT(*) FROM SitepingFeedback WHERE projectName = ${id})
+        + (SELECT COUNT(*) FROM SitepingComment c JOIN SitepingFeedback f ON f.id = c.feedbackId
+           WHERE f.projectName = ${id}) AS total`;
+    return Number(total);
+  }
+
   async touch(id: string, at = new Date()): Promise<void> {
     await this.#touch(id, at);
   }

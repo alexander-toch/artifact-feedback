@@ -7,6 +7,8 @@ import { cleanName, GRANT_HEADER, PLACEHOLDER_EMAIL } from "./shared.ts";
 import { type Grant, verifyGrant } from "./tokens.ts";
 import { UploadError } from "./upload.ts";
 
+// Comments and replies of one artifact, which bounds the memory a list request can take.
+export const MAX_COMMENTS_PER_ARTIFACT = 2000;
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_URL = 500;
 const WRITES_PER_MINUTE = 60;
@@ -129,6 +131,16 @@ export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_I
     }
     if (method === "POST" && badPageUrl(body)) {
       return refuse(c.req.raw, 400, `url must be a path starting with / of at most ${MAX_URL} characters`);
+    }
+
+    // A POST adds a comment or a reply. Writes running at the same time may overshoot a little.
+    const creates = method === "POST" && grant.write;
+    if (creates && (await artifacts.countComments(grant.artifactId)) >= MAX_COMMENTS_PER_ARTIFACT) {
+      return refuse(
+        c.req.raw,
+        409,
+        `This page has reached its limit of ${MAX_COMMENTS_PER_ARTIFACT} comments`,
+      );
     }
 
     const request = new Request(c.req.url, { method, headers: c.req.raw.headers, body });

@@ -2,6 +2,7 @@ import { PrismaStore } from "@siteping/adapter-prisma";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { createApp } from "../src/app.ts";
 import { Artifacts, type StoredFile } from "../src/artifacts.ts";
+import { MAX_COMMENTS_PER_ARTIFACT } from "../src/comments.ts";
 import { loadConfig } from "../src/config.ts";
 import { GRANT_HEADER, PLACEHOLDER_EMAIL } from "../src/shared.ts";
 import { signGrant } from "../src/tokens.ts";
@@ -473,4 +474,69 @@ test("an unexpected failure is a JSON 500 the widget can read", async () => {
   expect(res.headers.get("access-control-allow-origin")).toBe("null");
   expect(await res.json()).toEqual({ error: "Internal server error" });
   expect(log).toHaveBeenCalledOnce();
+});
+
+test("one artifact collects at most 2000 comments and replies through reviewers", async () => {
+  const { db, artifact, send, list, create, rows } = await setup();
+  const a = await artifact();
+  const b = await artifact();
+  const row = (i: number) => ({
+    projectName: a.id,
+    type: "bug",
+    message: "m",
+    url: "/index.html",
+    urlPattern: "v1",
+    viewport: "1x1",
+    userAgent: "",
+    authorName: "a",
+    authorEmail: PLACEHOLDER_EMAIL,
+    clientId: `seed-${i}`,
+  });
+  await db.sitepingFeedback.createMany({ data: Array.from({ length: 1000 }, (_, i) => row(i)) });
+  const { id } = await db.sitepingFeedback.findFirstOrThrow();
+  await db.sitepingComment.createMany({
+    data: Array.from({ length: 999 }, (_, i) => ({
+      feedbackId: id,
+      body: "b",
+      authorName: "a",
+      authorEmail: PLACEHOLDER_EMAIL,
+      authorRole: "team",
+      clientId: `reply-${i}`,
+    })),
+  });
+  expect(MAX_COMMENTS_PER_ARTIFACT).toBe(2000);
+  await create(a.id, a.grant());
+
+  for (const body of [feedback(a.id), reply(a.id, id)]) {
+    const res = await send("POST", a.grant(), body);
+    expect(res.status).toBe(409);
+    expect(res.headers.get("access-control-allow-origin")).toBe("null");
+    expect(await res.json()).toEqual({ error: expect.stringContaining("2000 comments") });
+  }
+  expect((await send("POST", a.grant(1, false), feedback(a.id))).status).toBe(403);
+  expect(await rows()).toHaveLength(1001);
+
+  await list(a.id, a.grant());
+  for (const status of ["resolved", "open"]) {
+    expect((await send("PATCH", a.grant(), { id, projectName: a.id, status })).status).toBe(200);
+  }
+  await create(b.id, b.grant());
+});
+
+test("replies count towards the limit of 2000", async () => {
+  const { db, artifact, send, create } = await setup();
+  const a = await artifact();
+  const { id } = await create(a.id, a.grant());
+  await db.sitepingComment.createMany({
+    data: Array.from({ length: MAX_COMMENTS_PER_ARTIFACT - 2 }, (_, i) => ({
+      feedbackId: id,
+      body: "b",
+      authorName: "a",
+      authorEmail: PLACEHOLDER_EMAIL,
+      authorRole: "team",
+      clientId: `reply-${i}`,
+    })),
+  });
+  expect((await send("POST", a.grant(), reply(a.id, id))).status).toBe(201);
+  expect((await send("POST", a.grant(), reply(a.id, id))).status).toBe(409);
 });
