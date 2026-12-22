@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { PrismaBetterSQLite3 } from "@prisma/adapter-better-sqlite3";
 import sqlite, { type PrismaClient } from "../generated/sqlite/index.js";
@@ -70,4 +71,12 @@ export async function openDb(dataDir: string): Promise<Db> {
     await db.$queryRawUnsafe(`PRAGMA ${pragma}`);
   }
   return db;
+}
+
+// Migrations in the database that this version does not have.
+export async function unknownMigrations(db: Db): Promise<string[]> {
+  const known = readdirSync(new URL("../prisma/sqlite/migrations", import.meta.url));
+  const rows = await db.$queryRaw<{ name: string }[]>`
+    SELECT migration_name AS name FROM _prisma_migrations WHERE rolled_back_at IS NULL ORDER BY name`;
+  return rows.map(({ name }) => name).filter((name) => !known.includes(name));
 }

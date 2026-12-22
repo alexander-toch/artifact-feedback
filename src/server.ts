@@ -4,7 +4,7 @@ import { PrismaStore } from "@siteping/adapter-prisma";
 import { createApp } from "./app.ts";
 import { Artifacts } from "./artifacts.ts";
 import { type Config, ConfigError, loadConfig } from "./config.ts";
-import { openDb } from "./db.ts";
+import { openDb, unknownMigrations } from "./db.ts";
 import { startExpiry } from "./expiry.ts";
 import { shutdownOnSignal } from "./shutdown.ts";
 
@@ -18,6 +18,10 @@ try {
 }
 
 const db = await openDb(config.dataDir);
+const unknown = await unknownMigrations(db);
+if (unknown.length > 0) {
+  console.warn(`Warning: a newer version last used this database. Unknown migrations: ${unknown.join(", ")}`);
+}
 const artifacts = new Artifacts(db);
 const app = createApp({ config, db, artifacts, comments: new PrismaStore(db) });
 let stopExpiry = async () => {};

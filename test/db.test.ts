@@ -1,5 +1,6 @@
 import { setTimeout } from "node:timers/promises";
 import { expect, test } from "vitest";
+import { unknownMigrations } from "../src/db.ts";
 import { testDb } from "./helpers.ts";
 
 test("sets the SQLite pragmas", async () => {
@@ -44,4 +45,11 @@ test("stays usable after SQLite ended a transaction by itself", async () => {
   expect(await db.artifact.count()).toBe(0);
   await db.$transaction((tx) => tx.artifact.create({ data: { slug: "a", title: "A" } }));
   expect(await db.artifact.count()).toBe(1);
+});
+
+test("unknownMigrations names what a newer version has added", async () => {
+  const db = await testDb();
+  expect(await unknownMigrations(db)).toEqual([]);
+  await db.$executeRaw`INSERT INTO _prisma_migrations (id, checksum, migration_name) VALUES ('n', '', '29990101000000_newer')`;
+  expect(await unknownMigrations(db)).toEqual(["29990101000000_newer"]);
 });
