@@ -22,9 +22,10 @@ const HEALTH_TIMEOUT_MS = 2000;
 export function createApp(deps: AppDeps): Hono {
   const app = new Hono();
   app.get("/healthz", async (c) => {
+    let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_, fail) => {
       const error = new Error(`The database did not answer within ${HEALTH_TIMEOUT_MS} ms`);
-      setTimeout(fail, HEALTH_TIMEOUT_MS, error).unref();
+      timer = setTimeout(fail, HEALTH_TIMEOUT_MS, error);
     });
     try {
       await Promise.race([deps.db.$queryRaw`SELECT 1`, timeout]);
@@ -32,6 +33,8 @@ export function createApp(deps: AppDeps): Hono {
     } catch (error) {
       console.error("Health check failed", error);
       return c.json({ ok: false }, 503);
+    } finally {
+      clearTimeout(timer);
     }
   });
   app.route("/", publicRoutes(deps));
