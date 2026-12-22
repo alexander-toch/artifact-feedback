@@ -606,6 +606,45 @@ test("a comment or reply has at most 2000 characters", async () => {
   expect(await rows()).toMatchObject([{ comments: [{}] }]);
 });
 
+test("control characters are stripped from comments and replies, except tab and newline", async () => {
+  const { artifact, send, create, rows } = await setup();
+  const a = await artifact();
+  const dirty = "\u0000a\u0007b\r\nc\td\re\u007f\u0085f\u001b[0m\n";
+  const thread = await create(a.id, a.grant(), { message: dirty });
+  const res = await send("POST", a.grant(), reply(a.id, thread.id, { body: dirty }));
+  expect(res.status).toBe(201);
+
+  expect(thread.message).toBe("ab\nc\tdef[0m\n");
+  expect(((await res.json()) as { body: string }).body).toBe("ab\nc\tdef[0m");
+  expect(await rows()).toMatchObject([{ message: "ab\nc\tdef[0m\n", comments: [{ body: "ab\nc\tdef[0m" }] }]);
+});
+
+test("the 2000 characters are counted after stripping", async () => {
+  const { artifact, send, create } = await setup();
+  const a = await artifact();
+  const padding = "\u0001".repeat(3000);
+  const { id } = await create(a.id, a.grant(), { message: `${padding}${"m".repeat(2000)}` });
+  await create(a.id, a.grant(), { message: "a\r\n".repeat(1000) });
+  expect((await send("POST", a.grant(), reply(a.id, id, { body: `${padding}b` }))).status).toBe(201);
+  const over = await send("POST", a.grant(), feedback(a.id, { message: `${padding}${"m".repeat(2001)}` }));
+  expect(over.status).toBe(400);
+});
+
+test("a comment or reply with nothing left after stripping is 400", async () => {
+  const { artifact, send, create, rows } = await setup();
+  const a = await artifact();
+  const { id } = await create(a.id, a.grant());
+  for (const text of ["", "\u0001\u0002", " \r\n\u0007\t "]) {
+    for (const body of [feedback(a.id, { message: text }), reply(a.id, id, { body: text })]) {
+      const res = await send("POST", a.grant(), body);
+      expect(res.status).toBe(400);
+      expect(res.headers.get("access-control-allow-origin")).toBe("null");
+      expect(await res.json()).toEqual({ error: expect.stringContaining("needs some text") });
+    }
+  }
+  expect(await rows()).toMatchObject([{ comments: [] }]);
+});
+
 test("only the first annotation of a comment is kept", async () => {
   const { artifact, create, rows } = await setup();
   const a = await artifact();
@@ -744,31 +783,32 @@ async function listening(bodyIdleMs?: number) {
     return { socket, head: head.toString() };
   };
   const status = async (a: Parameters<typeof request>[0]) => (await unread(a)).head.slice(9, 12);
-  const tenUnread = async (a: Parameters<typeof request>[0]) => {
-    const taken = await Promise.all(Array.from({ length: 10 }, () => unread(a)));
-    expect(taken.map((t) => t.head.slice(9, 12))).toEqual(Array(10).fill("200"));
+  const hold = async (a: Parameters<typeof request>[0], count = 4) => {
+    const taken = await Promise.all(Array.from({ length: count }, () => unread(a)));
+    expect(taken.map((t) => t.head.slice(9, 12))).toEqual(Array(count).fill("200"));
     return taken;
   };
 
-  return { ...context, sockets, big, request, open, unread, status, tenUnread };
+  return { ...context, sockets, big, request, open, unread, status, hold };
 }
 
-test("the 11th unfinished list of one artifact is 429, until a connection closes", async () => {
-  const { big, unread, status, tenUnread } = await listening();
-  const a = await big();
-  const b = await big();
-  const taken = await tenUnread(a);
+test("the 5th unfinished list of one artifact and the 9th in total are 429", async () => {
+  const { big, unread, status, hold } = await listening();
+  const [a, b, c] = [await big(), await big(), await big()];
+  const taken = await hold(a);
 
   const refused = await unread(a);
   expect(refused.head).toMatch(/^HTTP\/1.1 429/);
-  expect(refused.head).toMatch(/retry-after: \d/i);
+  expect(refused.head).toMatch(/retry-after: 1\r/i);
   expect(refused.head).toMatch(/access-control-allow-origin: null/i);
   expect(refused.head).toMatch(/access-control-expose-headers: .*Retry-After/i);
-  expect(await status(b)).toBe("200");
+
+  await hold(b);
+  expect(await status(c)).toBe("429");
 
   taken[0].socket.destroy();
-  await vi.waitFor(async () => expect(await status(a)).toBe("200"));
-});
+  await vi.waitFor(async () => expect(await status(c)).toBe("200"), { timeout: 4000 });
+}, 15_000);
 
 test("a list that has been sent gives its place back", async () => {
   const { artifact, create, open, request } = await listening();
@@ -784,8 +824,8 @@ test("a list that has been sent gives its place back", async () => {
 });
 
 test("clients that give up early leave no place taken", async () => {
-  const { big, open, request, sockets, tenUnread } = await listening();
-  const a = await big();
+  const { big, open, request, sockets, hold } = await listening();
+  const [a, b] = [await big(), await big()];
   await Promise.all(
     Array.from({ length: 40 }, async (_, i) => {
       const socket = await open(request(a));
@@ -801,12 +841,13 @@ test("clients that give up early leave no place taken", async () => {
   }
   sockets.length = 0;
   await sleep(300);
-  await tenUnread(a);
+  await hold(a);
+  await hold(b);
 }, 20_000);
 
 test("a response the client stops reading is closed, which gives its place back", async () => {
-  const { big, status, tenUnread } = await listening(200);
+  const { big, status, hold } = await listening(200);
   const a = await big();
-  await tenUnread(a);
+  await hold(a);
   await vi.waitFor(async () => expect(await status(a)).toBe("200"), { timeout: 3000, interval: 100 });
 }, 10_000);

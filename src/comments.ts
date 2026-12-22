@@ -14,7 +14,9 @@ import { UploadError } from "./upload.ts";
 
 // Comments and replies of one artifact, which bounds the memory a list request can take.
 export const MAX_COMMENTS_PER_ARTIFACT = 1000;
-const MAX_LISTS = 10;
+// Unfinished list responses, which are what a client that does not read keeps in memory.
+const MAX_LISTS_PER_ARTIFACT = 4;
+const MAX_LISTS = 8;
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_URL = 500;
 // A path, not another host: no second slash or backslash, nothing a browser would drop before reading it.
@@ -38,12 +40,19 @@ async function readBody(body: ReadableStream<Uint8Array>): Promise<Buffer | null
   return Buffer.concat(chunks);
 }
 
-// SitePing gets the value written out again, so what is checked here is exactly what it reads.
-function parseBody(bytes: Buffer): { value: object; json: string } | null {
+// Control characters take six bytes each in a response and mean nothing in a comment.
+const plainText = (text: string) => text.replaceAll("\r\n", "\n").replace(/[^\P{Cc}\t\n]/gu, "");
+
+// SitePing gets the value written out again, so what is cleaned and checked here is exactly what it reads.
+function parseBody(bytes: Buffer): { value: Record<string, unknown>; json: string } | null {
   try {
     // TextDecoder, as SitePing: it drops a byte order mark.
-    const value = JSON.parse(new TextDecoder().decode(bytes));
-    return { value: Object(value), json: JSON.stringify(value) };
+    const parsed = JSON.parse(new TextDecoder().decode(bytes));
+    const value = Object(parsed);
+    for (const key of ["message", "body"]) {
+      if (typeof value[key] === "string") value[key] = plainText(value[key]);
+    }
+    return { value, json: JSON.stringify(parsed) };
   } catch {
     return null;
   }
@@ -54,8 +63,9 @@ function problemWith({ url, message, body }: Record<string, unknown>): string | 
   if (typeof url === "string" && !(url.trim().length <= MAX_URL && PAGE_PATH.test(url.trim()))) {
     return `url must be a path starting with / of at most ${MAX_URL} characters`;
   }
-  const texts = [message, typeof body === "string" ? body.trim() : body];
-  if (texts.some((text) => typeof text === "string" && text.length > MAX_COMMENT)) {
+  const texts = [message, typeof body === "string" ? body.trim() : body].filter((t) => typeof t === "string");
+  if (texts.some((text) => !text.trim())) return "A comment or reply needs some text";
+  if (texts.some((text) => text.length > MAX_COMMENT)) {
     return `A comment or reply has at most ${MAX_COMMENT} characters`;
   }
 }
@@ -81,8 +91,8 @@ const bindings = (c: Context) => (c.env ?? {}) as Partial<HttpBindings>;
 
 export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_IDLE_MS }: AppDeps): Hono {
   const writes = new Limiter(WRITES_PER_MINUTE, 60_000);
-  // Unfinished list responses per artifact.
   const lists = new Map<string, number>();
+  let allLists = 0;
   const oneList = exclusive();
   // Requests whose grant was checked, so that SitePing does not check it again.
   const grants = new WeakMap<Request, Grant>();
@@ -167,9 +177,11 @@ export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_I
 
     const { incoming, outgoing } = bindings(c);
     const id = grant.artifactId;
-    if ((lists.get(id) ?? 0) >= MAX_LISTS) return tooMany(c.req.raw, 1);
+    if ((lists.get(id) ?? 0) >= MAX_LISTS_PER_ARTIFACT || allLists >= MAX_LISTS) return tooMany(c.req.raw, 1);
     lists.set(id, (lists.get(id) ?? 0) + 1);
+    allLists++;
     const release = () => {
+      allLists--;
       const left = (lists.get(id) ?? 0) - 1;
       if (left > 0) lists.set(id, left);
       else lists.delete(id);
@@ -206,10 +218,10 @@ export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_I
     const { value, json } = payload;
 
     if (method === "POST") {
-      const problem = problemWith(value as Record<string, unknown>);
+      const problem = problemWith(value);
       if (problem) return refuse(c.req.raw, 400, problem);
       // A replay adds nothing, so it is answered at the limit too. Parallel writes may overshoot a little.
-      const { clientId } = value as Record<string, unknown>;
+      const { clientId } = value;
       if (
         grant.write &&
         (await artifacts.countComments(grant.artifactId)) >= MAX_COMMENTS_PER_ARTIFACT &&
