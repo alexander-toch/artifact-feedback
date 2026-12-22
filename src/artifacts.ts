@@ -187,7 +187,11 @@ export class Artifacts {
       });
       if (!chunk) throw new Error(`Content ${file.hash} is missing chunk ${index}`);
       const offset = index * CHUNK_BYTES;
-      yield Buffer.from(chunk.data, "base64").subarray(Math.max(start - offset, 0), stop - offset);
+      const data = Buffer.from(chunk.data, "base64");
+      if (data.length !== Math.min(CHUNK_BYTES, file.size - offset)) {
+        throw new Error(`Content ${file.hash} has a damaged chunk ${index}`);
+      }
+      yield data.subarray(Math.max(start - offset, 0), stop - offset);
     }
   }
 

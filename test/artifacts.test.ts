@@ -321,6 +321,13 @@ test("read fails instead of truncating when content disappears", async () => {
   await expect(collect(a.read(file))).rejects.toThrow("missing");
 });
 
+test("read fails instead of serving a short file when a chunk is damaged", async () => {
+  const { id } = await a.create("One", [html(randomBytes(CHUNK_BYTES + 10))]);
+  const [first] = await db.blobChunk.findMany({ orderBy: { index: "asc" } });
+  await db.blobChunk.updateMany({ where: { index: 0 }, data: { data: first.data.slice(0, -8) } });
+  await expect(chunks(id, 1)).rejects.toThrow("damaged chunk 0");
+});
+
 test("an empty file is stored and read", async () => {
   const { id } = await a.create("Empty", [html("")]);
   expect(await a.file(id, 1, "index.html")).toMatchObject({ size: 0 });
