@@ -1,0 +1,386 @@
+import { createHash } from "node:crypto";
+import { Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
+import { pipeline } from "node:stream/promises";
+import { constants, createGzip, gunzipSync, gzipSync } from "node:zlib";
+import { type Header, pack } from "tar-stream";
+import { describe, expect, test, vi } from "vitest";
+import type { FileInfo, StoredFile } from "../src/artifacts.ts";
+import { findWarnings, packTar, parseUpload, UploadError } from "../src/upload.ts";
+
+type Entry = Partial<Header> & { name: string; content?: string | Uint8Array; pax?: Record<string, string> };
+
+const LIMIT = 1_000_000;
+const RAW_SLACK = 10 * 1024 * 1024;
+
+async function tarball(entries: Entry[]) {
+  const tar = pack();
+  for (const { content = "", ...header } of entries) tar.entry(header, Buffer.from(content));
+  tar.finalize();
+  return buffer(tar);
+}
+
+const targz = async (entries: Entry[]) => gzipSync(await tarball(entries));
+
+function source(bytes: Uint8Array) {
+  const state = { offset: 0, cancelled: false };
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (state.offset >= bytes.length) return controller.close();
+      controller.enqueue(bytes.slice(state.offset, state.offset + 16 * 1024));
+      state.offset += 16 * 1024;
+    },
+    cancel() {
+      state.cancelled = true;
+    },
+  });
+  return { stream, state };
+}
+
+const parse = (contentType: string, bytes: string | Uint8Array, maxBytes = LIMIT) =>
+  parseUpload(contentType, source(Buffer.from(bytes)).stream, maxBytes);
+
+const unpack = async (entries: Entry[], maxBytes = LIMIT) =>
+  parse("application/gzip", await targz(entries), maxBytes);
+
+const index = { name: "index.html", content: "<p>hi</p>" };
+const paths = (files: StoredFile[]) => files.map((f) => f.path);
+const rejects = (promise: Promise<unknown>, status: number, message: RegExp = /./) =>
+  expect(promise).rejects.toMatchObject({
+    name: "UploadError",
+    status,
+    message: expect.stringMatching(message),
+  });
+
+describe("single HTML file", () => {
+  test("text/html becomes index.html", async () => {
+    const [file, ...rest] = await parse("text/html", "<p>grün</p>");
+    expect(rest).toEqual([]);
+    expect(file.path).toBe("index.html");
+    expect(file.contentType).toBe("text/html; charset=utf-8");
+    expect(Buffer.from(file.data).toString()).toBe("<p>grün</p>");
+  });
+
+  test("accepts parameters and any letter case in the content type", async () => {
+    expect(paths(await parse("Text/HTML; charset=utf-8", "<p>"))).toEqual(["index.html"]);
+    expect(paths(await parse("application/x-gzip", await targz([index])))).toEqual(["index.html"]);
+  });
+
+  test("applies the limit and stops reading", async () => {
+    const { stream, state } = source(Buffer.alloc(200_000, "a"));
+    await rejects(parseUpload("text/html", stream, 20_000), 413);
+    expect(state.cancelled).toBe(true);
+    expect(state.offset).toBeLessThan(200_000);
+  });
+
+  test("accepts exactly the limit", async () => {
+    expect(await parse("text/html", "abcd", 4)).toHaveLength(1);
+  });
+
+  test.each(["text/html", "application/gzip"])("rejects an empty %s body", async (type) => {
+    await rejects(parse(type, ""), 422);
+  });
+});
+
+test("other content types: 415, and the body is cancelled", async () => {
+  for (const type of ["application/zip", "text/plain", "", "constructor"]) {
+    const { stream, state } = source(Buffer.from("x"));
+    await rejects(parseUpload(type, stream, LIMIT), 415);
+    expect(state.cancelled).toBe(true);
+  }
+});
+
+describe("tar archive", () => {
+  test("unpacks a folder with content types", async () => {
+    const types = {
+      "index.html": "text/html; charset=utf-8",
+      "a/style.css": "text/css; charset=utf-8",
+      "a/app.js": "text/javascript; charset=utf-8",
+      "a/mod.mjs": "text/javascript; charset=utf-8",
+      "a/i.svg": "image/svg+xml; charset=utf-8",
+      "a/P.PNG": "image/png",
+      "a/f.woff2": "font/woff2",
+      "a/d.json": "application/json; charset=utf-8",
+      "a/w.wasm": "application/wasm",
+      "a/x.bin": "application/octet-stream",
+      "a/x.constructor": "application/octet-stream",
+      "a/js": "application/octet-stream",
+    };
+    const files = await unpack([
+      { name: "a/", type: "directory" },
+      ...Object.keys(types).map((name) => ({ name, content: name })),
+      { name: "empty.txt" },
+    ]);
+    expect(Object.fromEntries(files.map((f) => [f.path, f.contentType]))).toEqual({
+      ...types,
+      "empty.txt": "text/plain; charset=utf-8",
+    });
+    for (const file of files) {
+      expect(Buffer.from(file.data).toString()).toBe(file.path === "empty.txt" ? "" : file.path);
+    }
+  });
+
+  test("keeps content intact across many chunks", async () => {
+    const content = Buffer.from(Array.from({ length: 300_000 }, (_, i) => i % 251));
+    const [, big] = await unpack([index, { name: "big.bin", content }]);
+    expect(createHash("sha256").update(big.data).digest("hex")).toBe(
+      createHash("sha256").update(content).digest("hex"),
+    );
+  });
+
+  test("macOS tar: strips ./ and drops ._*, .DS_Store and __MACOSX at any depth", async () => {
+    const files = await unpack([
+      { name: "./", type: "directory" },
+      { name: "./._index.html", content: "junk" },
+      { name: "./index.html", content: "<p>" },
+      { name: "./.DS_Store", content: "junk" },
+      { name: "./a/._b.js", content: "junk" },
+      { name: "./a/.DS_Store", content: "junk" },
+      { name: "./a/__MACOSX/c", content: "junk" },
+      { name: "__MACOSX/._index.html", content: "junk" },
+      { name: "./a/b.js", content: "1" },
+      { name: "./.well-known/x", content: "1" },
+    ]);
+    expect(paths(files)).toEqual(["index.html", "a/b.js", ".well-known/x"]);
+  });
+
+  test("stores paths in NFC and treats NFD and NFC as the same file", async () => {
+    const files = await unpack([index, { name: "u\u0308ber.txt" }]);
+    expect(paths(files)).toEqual(["index.html", "\u00fcber.txt"]);
+    await rejects(unpack([index, { name: "u\u0308.txt" }, { name: "\u00fc.txt" }]), 422, /twice/);
+  });
+
+  test("index.html one level down: 422 names the folder", async () => {
+    const result = unpack([{ name: "dist/assets/index.html" }, { name: "dist/index.html" }]);
+    await rejects(result, 422, /dist\/index\.html.*tar czf - -C dist \./s);
+  });
+
+  test("quotes a folder name that the shell would interpret", async () => {
+    await rejects(unpack([{ name: "my $(x)'s/index.html" }]), 422, /-C 'my \$\(x\)'\\''s' \./);
+  });
+
+  test("no index.html: 422", async () => {
+    await rejects(unpack([{ name: "page.html" }]), 422, /index\.html/);
+    await rejects(unpack([]), 422, /index\.html/);
+  });
+
+  test.each(["../x", "/etc/x", "a/../../x", "a/./b", "a//b", "a\\b", "a\nb", "a\u0085b"])(
+    "rejects path %j",
+    async (name) => {
+      await rejects(unpack([index, { name }]), 422, /path/);
+    },
+  );
+
+  test("rejects a NUL byte in a pax path", async () => {
+    await rejects(unpack([index, { name: "x", pax: { path: "a\0b" } }]), 422);
+  });
+
+  test.each(["symlink", "link", "character-device", "block-device", "fifo"] as const)(
+    "rejects a %s",
+    async (type) => {
+      await rejects(unpack([index, { name: "x", type, linkname: "index.html" }]), 422, /regular file/);
+    },
+  );
+
+  test("rejects sparse files, whose data is not the file content", async () => {
+    await rejects(
+      unpack([index, { name: "x", content: "1", pax: { "GNU.sparse.major": "1" } }]),
+      422,
+      /sparse/,
+    );
+  });
+
+  test("rejects paths over 400 characters", async () => {
+    expect(await unpack([index, { name: "a".repeat(400) }])).toHaveLength(2);
+    await rejects(unpack([index, { name: "a".repeat(401) }]), 422, /400/);
+  });
+
+  test("rejects two entries with the same path", async () => {
+    await rejects(unpack([index, { name: "./index.html" }]), 422, /twice/);
+  });
+
+  test("rejects more than 5000 files", async () => {
+    const many = Array.from({ length: 4999 }, (_, i) => ({ name: `f${i}` }));
+    expect(await unpack([index, ...many])).toHaveLength(5000);
+    await rejects(unpack([index, ...many, { name: "one-more" }]), 422, /5000/);
+  });
+
+  test("limits the sum of the file sizes", async () => {
+    const files = [index, { name: "a", content: "x".repeat(600) }, { name: "b", content: "x".repeat(600) }];
+    await rejects(unpack(files, 1000), 413);
+  });
+
+  test("stops at the limit while unpacking", async () => {
+    const size = 100 * 1024 * 1024;
+    let bytesReadFromBomb = 0;
+    let closed = false;
+    async function* zeros() {
+      try {
+        const chunk = Buffer.alloc(64 * 1024);
+        for (; bytesReadFromBomb < size; bytesReadFromBomb += chunk.length) yield chunk;
+      } finally {
+        closed = true;
+      }
+    }
+    const tar = pack();
+    const gzip = createGzip({ flush: constants.Z_SYNC_FLUSH });
+    pipeline(Readable.from(zeros()), tar.entry({ name: "index.html", size })).catch(() => {});
+    pipeline(tar, gzip).catch(() => {});
+
+    const body = Readable.toWeb(gzip) as ReadableStream<Uint8Array>;
+    await rejects(parseUpload("application/gzip", body, LIMIT), 413);
+    await vi.waitFor(() => expect(closed).toBe(true));
+    expect(bytesReadFromBomb).toBeLessThan(5_000_000);
+  });
+
+  test("limits what skipped entries and padding can unpack", async () => {
+    const skipped = { name: "__MACOSX/big", content: Buffer.alloc(RAW_SLACK + 100_000) };
+    await rejects(unpack([index, skipped], 1000), 413);
+    const zeros = gzipSync(Buffer.alloc(RAW_SLACK + 100_000));
+    await rejects(parse("application/gzip", zeros, 1000), 413);
+  });
+
+  test("limits compressed input that unpacks to nothing", async () => {
+    const empty = gzipSync("");
+    const members = Buffer.concat(Array(Math.ceil((RAW_SLACK + 100_000) / empty.length)).fill(empty));
+    await rejects(parse("application/gzip", members, 1000), 413);
+  }, 30_000);
+
+  test.each([
+    ["is not gzip", async () => Buffer.from("not gzip at all")],
+    ["is gzip but not tar", async () => gzipSync(Buffer.alloc(2048, "x"))],
+    ["has a cut off gzip stream", async () => (await targz([index])).subarray(0, 40)],
+    [
+      "has a cut off tar",
+      async () =>
+        gzipSync((await tarball([{ name: "index.html", content: "x".repeat(2000) }])).subarray(0, 1024)),
+    ],
+  ])("422 when the body %s", async (_, body) => {
+    await rejects(parse("application/gzip", await body()), 422, /gzipped tar/);
+  });
+
+  test("cancels the body when an entry is rejected", async () => {
+    const big = {
+      name: "noise.bin",
+      content: Buffer.from(Array.from({ length: 400_000 }, () => Math.random() * 256)),
+    };
+    const { stream, state } = source(await targz([{ name: "../x" }, big]));
+    await rejects(parseUpload("application/gzip", stream, LIMIT), 422);
+    expect(state.cancelled).toBe(true);
+  });
+
+  test("an aborted body rejects", async () => {
+    const bytes = await targz([index]);
+    let sent = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent) return controller.error(new Error("aborted"));
+        sent = true;
+        controller.enqueue(bytes.subarray(0, 20));
+      },
+    });
+    await expect(parseUpload("application/gzip", body, LIMIT)).rejects.toBeInstanceOf(UploadError);
+  });
+});
+
+describe("findWarnings", () => {
+  const html = (content: string, path = "index.html"): StoredFile => ({
+    path,
+    contentType: "text/html; charset=utf-8",
+    data: Buffer.from(content),
+  });
+
+  test.each([
+    '<script src="/assets/x.js"></script>',
+    "<link rel=stylesheet HREF = '/assets/x.js'>",
+    "<img src=/assets/x.js>",
+    '<img srcset="small.png 1x, /assets/x.js 2x">',
+  ])("warns about %s", (content) => {
+    const warnings = findWarnings([html(content)]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("index.html");
+    expect(warnings[0]).toContain("/assets/x.js");
+    expect(warnings[0]).toContain("--base ./");
+  });
+
+  test("no warning for https://, //host, #, relative paths, data URIs or other attributes", () => {
+    const content = `
+      <a href="https://x.test/a">a</a><a href="//x.test/a">b</a><a href="#/route">c</a>
+      <script src="./a.js"></script><img src="a/b.png" data-src="/lazy.png">
+      <img srcset="data:image/jpeg;base64,/9j/4AAQ 1x, a.png 2x"><img src="data:image/jpeg;base64,/9j/">`;
+    expect(findWarnings([html(content)])).toEqual([]);
+  });
+
+  test("one warning per HTML file with up to 3 distinct paths", () => {
+    const many = ["/a", "/a", "/b", "/c", "/d"].map((p) => `<a href="${p}">`).join("");
+    const script = { path: "a.js", contentType: "text/javascript", data: Buffer.from('src="/x"') };
+    const warnings = findWarnings([html(many), html(many, "sub/page.html"), script]);
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain("(/a, /b, /c)");
+    expect(warnings[1]).toContain("sub/page.html");
+  });
+
+  test("shortens very long paths", () => {
+    expect(findWarnings([html(`<a href="/${"a".repeat(5000)}">`)])[0].length).toBeLessThan(300);
+  });
+});
+
+describe("packTar", () => {
+  const stored = new Map<string, Uint8Array>([
+    ["index.html", Buffer.from("<p>hi</p>")],
+    ["empty.txt", Buffer.alloc(0)],
+    [`assets/${"long-name-".repeat(20)}.js`, Buffer.from("1")],
+    ["bilder/\u00fcbersicht.png", Buffer.alloc(200_000, 7)],
+  ]);
+  const infos: FileInfo[] = [...stored].map(([path, data]) => ({
+    path,
+    contentType: "",
+    hash: "",
+    size: data.length,
+  }));
+  async function* read(file: FileInfo) {
+    const data = stored.get(file.path) as Uint8Array;
+    for (let at = 0; at < data.length; at += 64 * 1024) yield data.subarray(at, at + 64 * 1024);
+  }
+
+  test("round-trips through parseUpload", async () => {
+    const files = await parseUpload("application/gzip", packTar(infos, read), LIMIT);
+    expect(paths(files)).toEqual([...stored.keys()]);
+    for (const file of files) expect(Buffer.from(file.data)).toEqual(stored.get(file.path));
+  });
+
+  test("gives the same archive every time", async () => {
+    const first = await buffer(packTar(infos, read));
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    expect(await buffer(packTar(infos, read))).toEqual(first);
+    expect(gunzipSync(first).length % 512).toBe(0);
+  });
+
+  test("stops reading when the consumer cancels", async () => {
+    const size = 64 * 1024 * 1024;
+    let produced = 0;
+    let closed = false;
+    async function* noise() {
+      try {
+        const chunk = Buffer.from(Array.from({ length: 64 * 1024 }, () => Math.random() * 256));
+        for (; produced < size; produced += chunk.length) yield chunk;
+      } finally {
+        closed = true;
+      }
+    }
+    const files = [0, 1].map((i) => ({ path: `f${i}`, contentType: "", hash: "", size }));
+    const reader = packTar(files, noise).getReader();
+    await reader.read();
+    await reader.cancel();
+    await vi.waitFor(() => expect(closed).toBe(true));
+    expect(produced).toBeLessThan(8 * 1024 * 1024);
+  });
+
+  test("errors the stream when reading a file fails", async () => {
+    async function* broken() {
+      yield Buffer.from("<p>");
+      throw new Error("disk gone");
+    }
+    await expect(buffer(packTar(infos, broken))).rejects.toThrow("disk gone");
+  });
+});
