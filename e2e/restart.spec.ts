@@ -24,7 +24,6 @@ test("comments survive docker compose restart", async ({ page }) => {
   await openThread(page, "How fast");
   await reply(page, "Next day would be good");
   const before = await feedback(slug);
-  await page.goto("about:blank");
 
   compose("restart", "plain");
   await expect
