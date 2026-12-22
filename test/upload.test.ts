@@ -1,17 +1,21 @@
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { Readable } from "node:stream";
 import { buffer } from "node:stream/consumers";
 import { pipeline } from "node:stream/promises";
+import { Worker } from "node:worker_threads";
 import { constants, createGzip, gunzipSync, gzipSync } from "node:zlib";
 import { type Header, pack } from "tar-stream";
 import { describe, expect, test, vi } from "vitest";
-import type { FileInfo, StoredFile } from "../src/artifacts.ts";
-import { findWarnings, packTar, parseUpload, UploadError } from "../src/upload.ts";
+import { Artifacts, type FileInfo, type StoredFile } from "../src/artifacts.ts";
+import { findWarnings, packTar, parseUpload } from "../src/upload.ts";
+import { testDb } from "./helpers.ts";
 
 type Entry = Partial<Header> & { name: string; content?: string | Uint8Array; pax?: Record<string, string> };
 
 const LIMIT = 1_000_000;
-const RAW_SLACK = 10 * 1024 * 1024;
+const COMPRESSED_SLACK = 10 * 1024 * 1024;
+const RAW_SLACK = 32 * 1024 * 1024;
 
 async function tarball(entries: Entry[]) {
   const tar = pack();
@@ -21,6 +25,29 @@ async function tarball(entries: Entry[]) {
 }
 
 const targz = async (entries: Entry[]) => gzipSync(await tarball(entries));
+
+// pack() cannot write a global PAX header.
+function globalPax(records: Record<string, string>) {
+  const lines = Object.entries(records).map(([key, value]) => {
+    const rest = ` ${key}=${value}\n`;
+    let length = rest.length;
+    while (String(length).length + rest.length !== length) length = String(length).length + rest.length;
+    return length + rest;
+  });
+  const data = Buffer.from(lines.join(""));
+  const header = Buffer.alloc(512);
+  header.write("PaxHeader");
+  header.write(`${data.length.toString(8).padStart(11, "0")} `, 124);
+  header.write("g", 156);
+  header.write("ustar\u000000", 257);
+  header.fill(" ", 148, 156);
+  const sum = header.reduce((a, b) => a + b, 0);
+  header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148);
+  return Buffer.concat([header, data, Buffer.alloc((512 - (data.length % 512)) % 512)]);
+}
+
+const keys = (count: number, prefix = "k") =>
+  Object.fromEntries(Array.from({ length: count }, (_, i) => [`${prefix}${i}`, "1"]));
 
 function source(bytes: Uint8Array) {
   const state = { offset: 0, cancelled: false };
@@ -75,6 +102,21 @@ describe("single HTML file", () => {
 
   test("accepts exactly the limit", async () => {
     expect(await parse("text/html", "abcd", 4)).toHaveLength(1);
+  });
+
+  test("returns the body without a second copy, and the store accepts it", async () => {
+    const body = Buffer.from(`<a href="/x">ü</a>${"abc".repeat(200_000)}`);
+    const files = await parse("text/html", body);
+    expect((files[0].data.buffer as ArrayBuffer & { resizable: boolean }).resizable).toBe(true);
+    expect(files[0].data.byteLength).toBe(body.length);
+    expect(findWarnings(files)).toHaveLength(1);
+
+    const artifacts = new Artifacts(await testDb());
+    const { id } = await artifacts.create("t", files);
+    const [info] = await artifacts.files(id, 1);
+    const stored = await buffer(Readable.from(artifacts.read(info)));
+    expect(stored.equals(body)).toBe(true);
+    expect(info.hash).toBe(createHash("sha256").update(body).digest("hex"));
   });
 
   test.each(["text/html", "application/gzip"])("rejects an empty %s body", async (type) => {
@@ -199,6 +241,48 @@ describe("tar archive", () => {
     await rejects(unpack([index, { name: "./index.html" }]), 422, /twice/);
   });
 
+  test.each([
+    ["a", "a/b"],
+    ["a/b/c", "a"],
+    ["x/a/b", "x/a"],
+  ])("rejects %s together with %s", async (first, second) => {
+    await rejects(unpack([index, { name: first }, { name: "a.txt" }, { name: second }]), 422, /folder/);
+  });
+
+  test("rejects a PAX header with more than 100 keys, also on skipped entries", async () => {
+    for (const name of ["x", "._x"]) {
+      await rejects(unpack([index, { name, pax: keys(101) }]), 422, /PAX/);
+    }
+    await rejects(unpack([index, { name: "d/", type: "directory", pax: keys(101) }]), 422, /PAX/);
+    // pack() adds a path record of its own.
+    expect(await unpack([index, { name: "x", pax: keys(99) }])).toHaveLength(2);
+  });
+
+  test("rejects a large global PAX header before any entry carries it", async () => {
+    const body = gzipSync(Buffer.concat([globalPax(keys(101)), await tarball([index])]));
+    await rejects(parse("application/gzip", body), 422, /PAX/);
+  });
+
+  test("counts global and local PAX keys together", async () => {
+    const tail = await tarball([index, { name: "x", pax: keys(60, "l") }]);
+    await rejects(
+      parse("application/gzip", gzipSync(Buffer.concat([globalPax(keys(60)), tail]))),
+      422,
+      /PAX/,
+    );
+  });
+
+  test("rejects a huge name even on a skipped entry", async () => {
+    await rejects(unpack([index, { name: `._/${"a/".repeat(3000)}` }]), 422, /path/);
+  });
+
+  test("counts skipped entries toward a limit of 20000 entries", async () => {
+    const dirs = Array.from({ length: 10_000 }, (_, i) => ({ name: `d${i}/`, type: "directory" as const }));
+    const junk = Array.from({ length: 9999 }, (_, i) => ({ name: `._${i}` }));
+    expect(await unpack([index, ...dirs, ...junk])).toHaveLength(1);
+    await rejects(unpack([index, ...dirs, ...junk, { name: ".DS_Store" }]), 422, /20000/);
+  }, 30_000);
+
   test("rejects more than 5000 files", async () => {
     const many = Array.from({ length: 4999 }, (_, i) => ({ name: `f${i}` }));
     expect(await unpack([index, ...many])).toHaveLength(5000);
@@ -233,6 +317,11 @@ describe("tar archive", () => {
     expect(bytesReadFromBomb).toBeLessThan(5_000_000);
   });
 
+  test("allows 32 MB of tar overhead beyond the limit", async () => {
+    const skipped = { name: "__MACOSX/big", content: Buffer.alloc(RAW_SLACK - 1_000_000) };
+    expect(await unpack([index, skipped], 1000)).toHaveLength(1);
+  });
+
   test("limits what skipped entries and padding can unpack", async () => {
     const skipped = { name: "__MACOSX/big", content: Buffer.alloc(RAW_SLACK + 100_000) };
     await rejects(unpack([index, skipped], 1000), 413);
@@ -242,7 +331,7 @@ describe("tar archive", () => {
 
   test("limits compressed input that unpacks to nothing", async () => {
     const empty = gzipSync("");
-    const members = Buffer.concat(Array(Math.ceil((RAW_SLACK + 100_000) / empty.length)).fill(empty));
+    const members = Buffer.concat(Array(Math.ceil((COMPRESSED_SLACK + 100_000) / empty.length)).fill(empty));
     await rejects(parse("application/gzip", members, 1000), 413);
   }, 30_000);
 
@@ -269,17 +358,31 @@ describe("tar archive", () => {
     expect(state.cancelled).toBe(true);
   });
 
-  test("an aborted body rejects", async () => {
+  test.each(["text/html", "application/gzip"])("rethrows the error of an aborted %s body", async (type) => {
     const bytes = await targz([index]);
+    const aborted = new Error("aborted");
     let sent = false;
     const body = new ReadableStream<Uint8Array>({
       pull(controller) {
-        if (sent) return controller.error(new Error("aborted"));
+        if (sent) return controller.error(aborted);
         sent = true;
         controller.enqueue(bytes.subarray(0, 20));
       },
     });
-    await expect(parseUpload("application/gzip", body, LIMIT)).rejects.toBeInstanceOf(UploadError);
+    await expect(parseUpload(type, body, LIMIT)).rejects.toBe(aborted);
+  });
+
+  test("rethrows an internal failure as it is", async () => {
+    const failure = new RangeError("Array buffer allocation failed");
+    const body = await targz([index]);
+    const alloc = vi.spyOn(Buffer, "alloc").mockImplementation(() => {
+      throw failure;
+    });
+    try {
+      await expect(parse("application/gzip", body)).rejects.toBe(failure);
+    } finally {
+      alloc.mockRestore();
+    }
   });
 });
 
@@ -319,6 +422,27 @@ describe("findWarnings", () => {
     expect(warnings[0]).toContain("(/a, /b, /c)");
     expect(warnings[1]).toContain("sub/page.html");
   });
+
+  test("ignores assignments to properties named src or href", () => {
+    expect(findWarnings([html('<script>location.href = "/x"; img.src = "/y"</script>')])).toEqual([]);
+  });
+
+  test("strips trailing commas in linear time", () => {
+    const start = performance.now();
+    findWarnings([html(`<img src="/${",".repeat(200_000)}x">`)]);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  test("scans a huge srcset without holding all its entries", async () => {
+    const script = `
+      import(${JSON.stringify(new URL("../src/upload.ts", import.meta.url).href)}).then(({ findWarnings }) => {
+        const data = Buffer.from('<img srcset="' + "ab ".repeat(3_000_000) + '">');
+        findWarnings([{ path: "index.html", contentType: "text/html", data }]);
+      });
+    `;
+    const worker = new Worker(script, { eval: true, resourceLimits: { maxOldGenerationSizeMb: 64 } });
+    expect(await once(worker, "exit")).toEqual([0]);
+  }, 30_000);
 
   test("shortens very long paths", () => {
     expect(findWarnings([html(`<a href="/${"a".repeat(5000)}">`)])[0].length).toBeLessThan(300);
@@ -374,6 +498,13 @@ describe("packTar", () => {
     await reader.cancel();
     await vi.waitFor(() => expect(closed).toBe(true));
     expect(produced).toBeLessThan(8 * 1024 * 1024);
+  });
+
+  test("errors the stream when read throws at once", async () => {
+    const failing = () => {
+      throw new Error("no such content");
+    };
+    await expect(buffer(packTar(infos, failing))).rejects.toThrow("no such content");
   });
 
   test("errors the stream when reading a file fails", async () => {

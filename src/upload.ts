@@ -1,3 +1,4 @@
+/// <reference lib="es2024.arraybuffer" />
 import { extname } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -16,8 +17,15 @@ export class UploadError extends Error {
 }
 
 const MAX_FILES = 5000;
+const MAX_ENTRIES = 20_000;
 const MAX_PATH = 400;
-const TAR_OVERHEAD = 10 * 1024 * 1024;
+// Checked on every entry before the name is normalized and split, skipped ones included.
+const MAX_RAW_NAME = 4096;
+const MAX_PAX_KEYS = 100;
+const RAW_ALLOWANCE = 32 * 1024 * 1024;
+const COMPRESSED_ALLOWANCE = 10 * 1024 * 1024;
+// tar-stream sets no error code.
+const BROKEN_TAR = /^(Invalid (tar )?header|Header exceeds max size|Unexpected end of data)/;
 const MTIME = new Date("2000-01-01T00:00:00Z");
 
 const text = (type: string) => `${type}; charset=utf-8`;
@@ -70,36 +78,56 @@ export async function parseUpload(
 }
 
 async function readHtml(body: ReadableStream<Uint8Array>, maxBytes: number): Promise<StoredFile> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
+  // Grows in place, so the body is never held twice.
+  const store = new ArrayBuffer(0, { maxByteLength: maxBytes });
+  const data = new Uint8Array(store);
   // Throwing out of the loop cancels the body.
   for await (const chunk of body) {
-    size += chunk.length;
-    if (size > maxBytes) throw tooLarge(maxBytes);
-    chunks.push(chunk);
+    const size = store.byteLength;
+    if (size + chunk.length > maxBytes) throw tooLarge(maxBytes);
+    store.resize(size + chunk.length);
+    data.set(chunk, size);
   }
-  if (size === 0) throw new UploadError(422, "The upload is empty");
-  return { path: "index.html", contentType: text("text/html"), data: Buffer.concat(chunks, size) };
+  if (data.length === 0) throw new UploadError(422, "The upload is empty");
+  return { path: "index.html", contentType: text("text/html"), data };
+}
+
+type TarInternals = { _decodeLongHeader(data: Buffer): void; _pax: unknown; _paxGlobal: unknown };
+
+// tar-stream merges the global PAX header into each later one, also into headers that never become an
+// entry, so the keys have to be counted as each header is decoded.
+function limitPaxKeys(tar: ReturnType<typeof extract>): void {
+  const internals = tar as unknown as TarInternals;
+  const decode = internals._decodeLongHeader;
+  internals._decodeLongHeader = function (data) {
+    decode.call(this, data);
+    for (const pax of [this._paxGlobal, this._pax]) {
+      if (Object.keys(pax ?? {}).length > MAX_PAX_KEYS) {
+        throw new UploadError(422, `A PAX header has more than ${MAX_PAX_KEYS} keys`);
+      }
+    }
+  };
 }
 
 async function unpack(body: ReadableStream<Uint8Array>, maxBytes: number): Promise<StoredFile[]> {
-  const capped = () => {
+  const capped = (allowance: number) => {
     let size = 0;
     return async function* (chunks: AsyncIterable<Buffer>) {
       for await (const chunk of chunks) {
         size += chunk.length;
-        if (size > maxBytes + TAR_OVERHEAD) throw tooLarge(maxBytes);
+        if (size > maxBytes + allowance) throw tooLarge(maxBytes);
         yield chunk;
       }
     };
   };
   const tar = extract();
+  limitPaxKeys(tar);
   // The compressed side is capped too: empty gzip members never produce output.
   const piping = pipeline(
     Readable.fromWeb(body as NodeReadableStream<Uint8Array>),
-    capped(),
+    capped(COMPRESSED_ALLOWANCE),
     createGunzip(),
-    capped(),
+    capped(RAW_ALLOWANCE),
     tar,
   );
   piping.catch(() => {});
@@ -110,7 +138,8 @@ async function unpack(body: ReadableStream<Uint8Array>, maxBytes: number): Promi
     requireIndex(files);
     return files;
   } catch (error) {
-    if (error instanceof UploadError) throw error;
+    const { code, message } = error as NodeJS.ErrnoException;
+    if (code !== "Z_DATA_ERROR" && code !== "Z_BUF_ERROR" && !BROKEN_TAR.test(message)) throw error;
     throw new UploadError(422, "The body is not a readable gzipped tar archive", { cause: error });
   }
 }
@@ -119,9 +148,14 @@ async function readEntries(tar: ReturnType<typeof extract>, maxBytes: number): P
   const files: StoredFile[] = [];
   const seen = new Set<string>();
   let total = 0;
+  let entries = 0;
 
   for await (const entry of tar) {
     const { header } = entry;
+    if (++entries > MAX_ENTRIES) throw new UploadError(422, `More than ${MAX_ENTRIES} entries`);
+    if (header.name.length > MAX_RAW_NAME) {
+      throw new UploadError(422, `A path is longer than ${MAX_PATH} characters`);
+    }
     const path = header.name.replace(/^(\.\/)+/, "").normalize("NFC");
     const segments = path.split("/");
     const junk = segments.some((s) => s === "__MACOSX" || s === ".DS_Store" || s.startsWith("._"));
@@ -158,7 +192,20 @@ async function readEntries(tar: ReturnType<typeof extract>, maxBytes: number): P
     const extension = extname(path).slice(1).toLowerCase();
     files.push({ path, contentType: TYPES.get(extension) ?? "application/octet-stream", data });
   }
+  requireNoClash(seen);
   return files;
+}
+
+// Looks the parents up per path instead of collecting them, which could reach a million strings.
+function requireNoClash(paths: Set<string>): void {
+  for (const path of paths) {
+    for (let slash = path.indexOf("/"); slash > 0; slash = path.indexOf("/", slash + 1)) {
+      const folder = path.slice(0, slash);
+      if (paths.has(folder)) {
+        throw new UploadError(422, `${JSON.stringify(folder.slice(0, 100))} is both a file and a folder`);
+      }
+    }
+  }
 }
 
 function requireIndex(files: StoredFile[]): void {
@@ -176,17 +223,19 @@ function requireIndex(files: StoredFile[]): void {
   );
 }
 
-const ATTRIBUTE = /(?<![\w-])(src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
+const ATTRIBUTE = /(?<![\w.-])(src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
 
 function rootAbsolutePaths(html: string): string[] {
   const found = new Set<string>();
   for (const [, name, double, single, bare] of html.matchAll(ATTRIBUTE)) {
     const value = double ?? single ?? bare;
     // Splitting srcset at whitespace keeps the commas inside data: URIs from looking like paths.
-    const urls = name.toLowerCase() === "srcset" ? value.split(/\s+/) : [value.trim()];
-    for (const url of urls) {
+    // Lazily, because a srcset can have millions of entries.
+    const urls = name.toLowerCase() === "srcset" ? value.matchAll(/\S+/g) : [[value.trim()]];
+    for (const [url] of urls) {
       if (!/^\/(?!\/)/.test(url)) continue;
-      found.add(url.replace(/,+$/, "").slice(0, 100));
+      // Cut first, and only match at the start of a comma run: a bare /,+$/ is quadratic.
+      found.add(url.slice(0, 100).replace(/(?<!,),+$/, ""));
       if (found.size === 3) return [...found];
     }
   }
@@ -213,8 +262,9 @@ export function packTar(
 
   const fill = async () => {
     for (const file of files) {
-      const entry = tar.entry({ name: file.path, size: file.size, mtime: MTIME });
-      await pipeline(Readable.from(read(file)), entry);
+      // Before tar.entry: if read() throws, an entry without listeners would crash the process.
+      const source = Readable.from(read(file));
+      await pipeline(source, tar.entry({ name: file.path, size: file.size, mtime: MTIME }));
     }
     tar.finalize();
   };
