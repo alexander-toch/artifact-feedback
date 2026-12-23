@@ -31,6 +31,7 @@ Dependabot gives each of these entries its own pull request, outside the update 
 - **`@siteping/*`:** before 1.0, and the widget code relies on its class names and internals. `npm test` runs SitePing's test suite for its store, and `e2e/siteping.spec.ts` finds renamed elements. Run the other end-to-end tests too.
 - **`prisma` and `@prisma/*`:** SitePing tests its database adapter with Prisma 6, so no Prisma 7 or newer for now. All three need the same version. Run `npm test`, which includes the migrations, and the end-to-end tests.
 - **`tar-stream`:** `src/upload.ts` patches its internals to limit PAX headers. Read what changed in it, then run `test/upload.test.ts`.
+- **`oxlint`, `oxlint-tsgolint` and `oxfmt`:** a new version can report or format differently, so run `npm run lint`. `oxlint-tsgolint` checks types with its own copy of TypeScript, so keep its major version the same as that of `typescript`.
 - **`@hono/node-server`:** the memory limits for slow or vanished clients depend on how it handles requests and responses. Run `npm test`, which uses real connections, and the end-to-end tests.
 
 `overrides` in `package.json` forces fixed versions of two vulnerable packages of Prisma's command line tool. Remove an entry once Prisma itself asks for a fixed version.

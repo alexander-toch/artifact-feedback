@@ -13,11 +13,16 @@ updates:
         patterns: [prisma, "@prisma/*"]
       siteping:
         patterns: ["@siteping/*"]
+      oxc:
+        patterns: [oxlint, oxlint-tsgolint, oxfmt]
       minor-and-patch:
         applies-to: version-updates
         update-types: [minor, patch]
         exclude-patterns:
           - "@siteping/*"
+          - oxlint
+          - oxlint-tsgolint
+          - oxfmt
           - prisma
           - "@prisma/*"
           - "@hono/node-server"

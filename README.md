@@ -74,6 +74,8 @@ npm run typecheck
 npm test
 ```
 
+`npm run lint` checks with [Oxlint](https://oxc.rs/docs/guide/usage/linter), which also reads the types, and [Oxfmt](https://oxc.rs/docs/guide/usage/formatter). `npm run format` formats the files.
+
 The end-to-end tests build the image and use it in Chromium, Firefox and WebKit. The first command downloads these browsers and is needed only once:
 
 ```bash
