@@ -1,5 +1,8 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
+import { PrismaStore } from "@siteping/adapter-prisma";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { DiskAlmostFull, isDiskFull, requireSpace, unknownMigrations } from "../src/db.ts";
 import { testDb } from "./helpers.ts";
@@ -106,4 +109,36 @@ test("isDiskFull recognizes a refused upload and SQLite's own error, and no othe
   expect(isDiskFull(failure)).toBe(true);
   expect(isDiskFull(new DiskAlmostFull())).toBe(true);
   for (const other of [new Error("full"), null, "full"]) expect(isDiskFull(other)).toBe(false);
+});
+
+test("a deleted comment and its author's name leave the database file", async () => {
+  const db = await testDb();
+  const [{ file }] = await db.$queryRawUnsafe<[{ file: string }]>("PRAGMA database_list");
+  const store = new PrismaStore(db);
+  const comment = (n: number, who: string) =>
+    store.createFeedback({
+      projectName: "p",
+      clientId: `c${n}`,
+      type: "bug",
+      message: `${who}-text `.repeat((n % 30) * 10 + 1),
+      status: "open",
+      url: "/",
+      viewport: "1x1",
+      userAgent: "",
+      authorName: `${who}-name`,
+      authorEmail: "a@b.test",
+      annotations: [],
+    });
+  for (let n = 0; n < 200; n++) {
+    const { id } = await comment(n, n % 2 ? "kept" : "deleted");
+    await store.updateFeedback(id, { status: "resolved", resolvedAt: new Date() });
+    if (n % 2 === 0) await store.deleteFeedback(id);
+  }
+  await db.$disconnect();
+
+  const dir = dirname(file);
+  const bytes = Buffer.concat(readdirSync(dir).map((name) => readFileSync(join(dir, name))));
+  expect(bytes.includes("kept-text")).toBe(true);
+  expect(bytes.includes("deleted-text")).toBe(false);
+  expect(bytes.includes("deleted-name")).toBe(false);
 });

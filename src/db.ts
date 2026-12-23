@@ -88,7 +88,15 @@ export async function openDb(dataDir: string): Promise<Db> {
   const db = new sqlite.PrismaClient({
     adapter: new IsolatedSqlite({ url: `file:${resolve(dataDir, "artifacts.db")}` }),
   });
-  for (const pragma of ["journal_mode=WAL", "busy_timeout=5000", "synchronous=NORMAL", "foreign_keys=ON"]) {
+  const pragmas = [
+    "journal_mode=WAL",
+    "busy_timeout=5000",
+    "synchronous=NORMAL",
+    "foreign_keys=ON",
+    // Or deleted comments and names stay readable in the file.
+    "secure_delete=ON",
+  ];
+  for (const pragma of pragmas) {
     await db.$queryRawUnsafe(`PRAGMA ${pragma}`);
   }
   return db;
