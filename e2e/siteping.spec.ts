@@ -46,7 +46,7 @@ test("every name of SitePing's own that the widget and these tests rely on still
       remove.call(this);
     };
     const look = () => {
-      const roots = [document, document.querySelector("siteping-widget").shadowRoot];
+      const roots = [document, document.querySelector("${SITEPING.widget}").shadowRoot];
       for (const name of names) if (roots.some((root) => root.querySelector(name))) seen.add(name);
     };
   </script>`;

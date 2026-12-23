@@ -13,6 +13,7 @@ import {
   pins,
   publish,
   region,
+  SITEPING,
   test,
 } from "./helpers.ts";
 import { site } from "./pages.ts";
@@ -32,7 +33,7 @@ for (const count of [100, 101, 230]) {
     await comment(page, region(page, "Schedule"), "On the other page");
 
     // Pins in one place are drawn as one button, so all of them are counted, not only the visible ones.
-    const allPins = artifact(page).locator('[aria-label^="Feedback #"]:not(siteping-widget *)');
+    const allPins = artifact(page).locator(`[aria-label^="Feedback #"]:not(${SITEPING.widget} *)`);
     const labels = async (of: typeof allPins) => of.evaluateAll((all) => all.map((one) => one.ariaLabel));
     await page.reload();
     await expect(allPins).toHaveCount(100);

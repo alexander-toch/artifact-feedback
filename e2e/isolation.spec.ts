@@ -18,6 +18,7 @@ import {
   PLAIN,
   publish,
   region,
+  SITEPING,
   settle,
   TOKEN,
   test,
@@ -351,9 +352,9 @@ test("the widget starts only in the page that the review page shows", async ({ p
   const inner = artifact(page).locator("iframe").contentFrame();
   await expect(inner.getByRole("region", { name: "Schedule" })).toBeVisible();
   await expect(widget(page)).toHaveCount(1);
-  await expect(inner.locator("siteping-widget")).toHaveCount(0);
+  await expect(inner.locator(SITEPING.widget)).toHaveCount(0);
 
   await page.goto(`${PLAIN}${await page.locator("iframe").getAttribute("src")}dates.html`);
   await expect(page.getByRole("region", { name: "Schedule" })).toBeVisible();
-  await expect(page.locator("siteping-widget")).toHaveCount(0);
+  await expect(page.locator(SITEPING.widget)).toHaveCount(0);
 });

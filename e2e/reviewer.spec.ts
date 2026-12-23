@@ -230,9 +230,9 @@ test("no label names the comment library, in any language", async ({ page }) => 
     await artifact(page).getByRole("menuitem").first().click();
     await expect(artifact(page).getByRole("complementary").getByRole("listitem")).toBeVisible();
     const named = () =>
-      artifactRoot(page).evaluate((root) => {
-        const shadow = root.querySelector("siteping-widget")?.shadowRoot;
-        const elements = [...root.querySelectorAll("*"), ...(shadow?.querySelectorAll("*") ?? [])];
+      widget(page).evaluate((host) => {
+        const roots = [document, host.shadowRoot as ShadowRoot];
+        const elements = roots.flatMap((root) => [...root.querySelectorAll("*")]);
         const names = ["aria-label", "title", "placeholder", "alt"];
         const labels = elements.flatMap((element) => names.map((name) => element.getAttribute(name) ?? ""));
         return labels.filter((label) => /siteping/i.test(label));
