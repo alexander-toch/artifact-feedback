@@ -681,6 +681,22 @@ test("only the first annotation of a comment is kept", async () => {
   expect((await rows())[0].annotations).toMatchObject([{ cssSelector: "section > div" }]);
 });
 
+test("a place that SitePing would not write is not stored, and the comment is", async () => {
+  const { artifact, create, rows } = await setup();
+  const a = await artifact();
+  const [annotation] = feedback(a.id).annotations;
+  const xpath = "//*[count(//*[count(//*[count(//*)>0])>0])>0]";
+  await create(a.id, a.grant(), {
+    annotations: [{ ...annotation, anchor: { ...annotation.anchor, xpath } }],
+  });
+  expect(await rows()).toMatchObject([
+    {
+      message: "Price looks off",
+      annotations: [{ xpath: "/..", cssSelector: "section > div", elementTag: "DIV", anchorKey: "pricing" }],
+    },
+  ]);
+});
+
 test("the url is checked on what SitePing reads, whatever the bytes", async () => {
   const { artifact, send, rows } = await setup();
   const a = await artifact();

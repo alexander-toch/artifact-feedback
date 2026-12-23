@@ -196,6 +196,48 @@ for (const [where, head] of [
   });
 }
 
+test("a comment with a crafted place freezes nobody's page", async ({ page }) => {
+  const rows = "<div><p>Row <b>with</b> <i>text</i></p></div>".repeat(300);
+  const { slug, url } = await publish(html("Crafted", section("Text") + rows));
+  await open(page, url, { name: "Dana" });
+  const sent = page.waitForRequest((request) => request.method() === "POST");
+  await comment(page, region(page, "Text"), "Normal");
+  const request = await sent;
+  const { "x-artifact-grant": grant, "content-type": type } = request.headers();
+  const body = request.postDataJSON();
+  const { cssSelector, xpath, elementTag } = body.annotations[0].anchor;
+  const stored = await (await request.response())?.json();
+  expect(stored.annotations, "what SitePing itself writes").toMatchObject([
+    { cssSelector, xpath, elementTag },
+  ]);
+  const nested = `${":nth-child(n of ".repeat(10)}*${")".repeat(10)}`;
+  const crafted = {
+    xpath: "//*[count(//*[count(//*[count(//*)>0])>0])>0]",
+    cssSelector: nested,
+    elementTag: nested,
+  };
+  for (const [field, value] of Object.entries(crafted)) {
+    const [annotation] = body.annotations;
+    // Without its key SitePing has to use the other signals.
+    const anchor = { ...annotation.anchor, anchorKey: null, textSnippet: "Row", [field]: value };
+    const answer = await fetch(request.url(), {
+      method: "POST",
+      headers: { Origin: "null", "X-Artifact-Grant": grant, "Content-Type": type },
+      body: JSON.stringify({
+        ...body,
+        message: field,
+        clientId: `${field}-${slug}`,
+        annotations: [{ ...annotation, anchor }],
+      }),
+    });
+    expect(answer.status).toBe(201);
+  }
+  await page.reload();
+  await expect(pins(page, "Normal")).toBeVisible();
+  await openPanel(page);
+  await expect(cards(page)).toHaveCount(4);
+});
+
 const move = (to: string) => `try { history.replaceState(null, "", ${to}) } catch {}`;
 for (const [when, code] of [
   ["while it loads", `<script>${move('"/dashboard"')}</script>`],

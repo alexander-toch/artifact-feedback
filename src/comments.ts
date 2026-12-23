@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { createSitepingHandler } from "@siteping/server";
 import { type Context, Hono } from "hono";
+import { safeAnchor } from "./anchor.ts";
 import type { AppDeps } from "./app.ts";
 import { DiskAlmostFull, diskFull, hasSpaceForComment, isDiskFull } from "./db.ts";
 import { exclusive } from "./exclusive.ts";
@@ -109,7 +110,7 @@ export function commentRoutes({ config, db, artifacts, comments, bodyIdleMs = BO
       urlPattern: `v${principal.version}`,
       userAgent: "",
       // The widget sends one; more would only make every list bigger.
-      annotations: input.annotations.slice(0, 1),
+      annotations: input.annotations.slice(0, 1).map(safeAnchor),
       screenshotDataUrl: null,
       screenshotRegion: null,
       diagnostics: null,
