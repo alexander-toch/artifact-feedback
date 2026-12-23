@@ -23,6 +23,12 @@ export class UploadError extends Error {
 // Empty when there is no Node server, as with app.request().
 export const bindings = (c: Context) => (c.env ?? {}) as Partial<HttpBindings>;
 
+// For the log. Long parts are cut, because a whole slug or grant opens the artifact.
+export function requestLine(c: Context): string {
+  const path = new URL(c.req.url).pathname.replace(/[^/]{10,}/g, (part) => `${part.slice(0, 6)}…`);
+  return `${c.req.method} ${path.slice(0, 100)}`;
+}
+
 export const matches = (ifNoneMatch: string, etag: string) =>
   ifNoneMatch.split(",").some((tag) => [etag, "*"].includes(tag.trim().replace(/^W\//, "")));
 

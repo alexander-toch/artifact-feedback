@@ -5,6 +5,7 @@ import { getCookie, setCookie } from "hono/cookie";
 import { createMiddleware } from "hono/factory";
 import type { AppDeps } from "./app.ts";
 import { type Artifacts, NotFound } from "./artifacts.ts";
+import { requestLine } from "./http.ts";
 import { pickLocale, t } from "./i18n.ts";
 import { Limiter } from "./limiter.ts";
 import { accentColors, artifactPage, notFoundPage, passwordPage } from "./review-page.ts";
@@ -68,7 +69,7 @@ export function reviewRoutes({ config, artifacts }: AppDeps): Hono {
 
   review.onError((error, c) => {
     if (error instanceof NotFound) return c.html(notFoundPage(frame(c)), 404);
-    console.error(error);
+    console.error(requestLine(c), error);
     return c.text("500 Internal Server Error", 500);
   });
 

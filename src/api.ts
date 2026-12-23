@@ -24,9 +24,11 @@ import {
   type BodyQueue,
   bindings,
   failWhenIdle,
+  requestLine,
   SMALL_BODY_BYTES,
   UploadError,
 } from "./http.ts";
+import { Limiter } from "./limiter.ts";
 import {
   cleanName,
   MAX_COMMENT,
@@ -71,6 +73,7 @@ const POSITIVE = /^[1-9]\d*$/;
 // Up to seven digits, because the offset has to fit into 32 bits.
 const PAGE = /^[1-9]\d{0,6}$/;
 const MAX_DRAIN_BYTES = 256 * 1024 * 1024;
+const LOGGED_REFUSALS_PER_MINUTE = 10;
 const PATCH_HELP = `Send a JSON object with title (1 to ${MAX_TITLE} characters) and/or expireAfterDays (0 to ${MAX_DAYS}, or null)`;
 const REPLY_HELP = `Send a JSON object with message (1 to ${MAX_COMMENT} characters) and optionally author (at most ${MAX_NAME} characters)`;
 const STATUSES: FeedbackStatus[] = ["open", "in_progress", "resolved", "wont_fix"];
@@ -176,6 +179,12 @@ async function readReply(c: Context): Promise<{ author: string; message: string 
   return { author: cleanName(author) || "Team", message: text };
 }
 
+async function reasonOf(response: Response): Promise<string> {
+  const { error } = (await response.clone().json()) as { error: string };
+  // It can quote a path from the upload.
+  return error.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "?").slice(0, 200);
+}
+
 const toReply = ({ id, authorName, authorRole, body, createdAt }: ReplyRow): Reply => ({
   id,
   author: authorName,
@@ -227,6 +236,7 @@ export function apiRoutes(
   const oneUpload = exclusive();
   // One at a time, or the buffers of many refused uploads pile up faster than they are collected.
   const oneDiscard = exclusive();
+  const refusals = new Limiter(LOGGED_REFUSALS_PER_MINUTE, 60_000);
 
   // Clients that send everything before they read get a broken pipe, not the answer, if the rest stays unread.
   const readRefusedBody: MiddlewareHandler = async (c, next) => {
@@ -269,6 +279,18 @@ export function apiRoutes(
     });
 
   api.use("*", async (c, next) => {
+    const start = performance.now();
+    await next();
+    const { status } = c.res;
+    if (status < 400 && ["GET", "HEAD"].includes(c.req.method)) return;
+    // Anyone can cause these.
+    if (status === 401 && !refusals.hit("")) return;
+    const left = c.req.raw.signal.aborted;
+    const reason = left ? ": client left" : status >= 400 ? `: ${await reasonOf(c.res)}` : "";
+    console.log(`${requestLine(c)} ${status} ${Math.round(performance.now() - start)} ms${reason}`);
+  });
+
+  api.use("*", async (c, next) => {
     const sent = /^bearer +(.+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
     if (!sent || !timingSafeEqual(digest(sent), token)) {
       c.header("WWW-Authenticate", "Bearer");
@@ -282,7 +304,7 @@ export function apiRoutes(
     if (error instanceof Outdated) return c.json({ error: error.message, latest: error.latest }, 409);
     if (error instanceof UploadError) return c.json({ error: error.message }, error.status);
     if (isDiskFull(error)) return c.json(diskFull(error), 507);
-    if (!c.req.raw.signal.aborted) console.error(error);
+    if (!c.req.raw.signal.aborted) console.error(requestLine(c), error);
     return c.json({ error: "Internal server error" }, 500);
   });
 

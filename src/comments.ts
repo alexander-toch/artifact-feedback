@@ -10,6 +10,7 @@ import {
   bindings,
   failWhenIdle,
   matches,
+  requestLine,
   SMALL_BODY_BYTES,
   UploadError,
   whenSentOrClosed,
@@ -171,7 +172,7 @@ export function commentRoutes({ config, db, artifacts, comments, bodyIdleMs = BO
   routes.onError((error, c) => {
     if (isDiskFull(error)) return refuse(c.req.raw, 507, diskFull(error).error);
     if (isArtifactGone(error)) return refuse(c.req.raw, 401, "Unauthorized");
-    if (!c.req.raw.signal.aborted) console.error(error);
+    if (!c.req.raw.signal.aborted) console.error(requestLine(c), error);
     return refuse(c.req.raw, 500, "Internal server error");
   });
 

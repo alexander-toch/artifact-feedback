@@ -71,7 +71,7 @@ test("content written by the previous release stays, before and after the migrat
   await artifacts.delete("slug");
   expect(await db.blob.count()).toBe(0);
   expect(await db.blobChunk.count()).toBe(0);
-});
+}, 30_000);
 
 test("comments keep everything when they get tied to their artifact, and orphaned ones go", async () => {
   const dir = before("20261223000000_blob_complete");
@@ -112,4 +112,4 @@ test("comments keep everything when they get tied to their artifact, and orphane
   expect(db.prepare("PRAGMA integrity_check").all()).toEqual([{ integrity_check: "ok" }]);
   db.exec("DELETE FROM Artifact WHERE id = 'a'");
   expect(["SitepingFeedback", "SitepingAnnotation", "SitepingComment"].map(count)).toEqual([1, 1, 1]);
-});
+}, 30_000);

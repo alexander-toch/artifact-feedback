@@ -574,7 +574,7 @@ test("an unexpected failure is a JSON 500 the widget can read", async () => {
   expect(res.status).toBe(500);
   expect(res.headers.get("access-control-allow-origin")).toBe("null");
   expect(await res.json()).toEqual({ error: "Internal server error" });
-  expect(log).toHaveBeenCalledOnce();
+  expect(log.mock.calls).toEqual([["GET /api/siteping", expect.any(Error)]]);
 });
 
 // Rows the routes did not write, to get near the limits quickly.

@@ -425,7 +425,94 @@ describe("errors", () => {
     const res = await call("GET", "/api/artifacts");
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: "Internal server error" });
-    expect(log).toHaveBeenCalledWith(failure);
+    expect(log).toHaveBeenCalledWith("GET /api/artifacts", failure);
+  });
+});
+
+describe("the log", () => {
+  const listen = () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    onTestFinished(() => log.mockRestore());
+    return () => log.mock.calls.splice(0).map(([line]) => String(line).replace(/ \d+ ms/, " N ms"));
+  };
+
+  test("has one line per write and none for reading, with only the start of the slug", async () => {
+    const { artifacts, db, create, send, call, patch } = await setup();
+    const lines = listen();
+    const { slug } = await create("?title=Topsecret");
+    expect(lines()).toEqual(["POST /api/artifacts 201 N ms"]);
+
+    const start = `/api/artifacts/${slug.slice(0, 6)}…`;
+    await send(`/api/artifacts/${slug}/versions?base=1`);
+    await patch(slug, { title: "Topsecret 2" });
+    expect(lines()).toEqual([`POST ${start}/versions 201 N ms`, `PATCH ${start} 200 N ms`]);
+
+    for (const path of ["", `/${slug}/versions/latest`, `/${slug}/feedback`]) {
+      expect((await call("GET", `/api/artifacts${path}`)).status).toBe(200);
+    }
+    expect(lines()).toEqual([]);
+
+    const { id } = await artifacts.get(slug);
+    const comment = {
+      projectName: id,
+      clientId: "c",
+      type: "bug",
+      message: "Hush",
+      url: "/",
+      viewport: "1x1",
+    };
+    const author = { userAgent: "", authorName: "Dana", authorEmail: "a@b.test" };
+    const feedback = await db.sitepingFeedback.create({ data: { ...comment, ...author } });
+    const reply = JSON.stringify({ author: "Alex", message: "Hush too" });
+    expect((await call("POST", `/api/feedback/${feedback.id}/replies`, reply)).status).toBe(201);
+    await call("DELETE", `/api/artifacts/${slug}`);
+    expect(lines()).toEqual([
+      `POST /api/feedback/${feedback.id.slice(0, 6)}…/replies 201 N ms`,
+      `DELETE ${start} 204 N ms`,
+    ]);
+  });
+
+  test("says why a request was refused, and takes no line break or escape code from it", async () => {
+    const { create, send, call } = await setup();
+    const { slug } = await create();
+    const lines = listen();
+    await send(`/api/artifacts/${slug}/versions?base=7&title=Topsecret`);
+    await call("GET", `/api/artifacts/${slug}/feedback?status=Topsecret`);
+    await call("GET", `/api/artifacts/${encodeURIComponent("a\n\u001b[31mb")}`);
+    await call("GET", `/api/${"x/".repeat(4000)}`);
+    const name = "a\u2028\u202e\u0085b/index.html";
+    await send("/api/artifacts", await folder({ [name]: "x" }), "application/gzip");
+    const start = `/api/artifacts/${slug.slice(0, 6)}…`;
+    expect(lines()).toEqual([
+      `POST ${start}/versions 409 N ms: The latest version is 1`,
+      `GET ${start}/feedback 400 N ms: status must be open, closed or all`,
+      "GET /api/artifacts/a%0A%1… 404 N ms: Not found",
+      expect.stringMatching(/^GET \/api\/[x/]{95} 404 N ms: Not found$/),
+      expect.stringMatching(/^POST \/api\/artifacts 422 N ms: [ -~]+$/),
+    ]);
+  });
+
+  test("has at most 10 lines a minute for requests without the token", async () => {
+    const { app, create } = await setup();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const lines = listen();
+    const flood = async () => {
+      for (let i = 0; i < 50; i++) {
+        await app.request("/api/artifacts", { method: "POST", headers: { authorization: "Bearer hunter2" } });
+      }
+    };
+    await flood();
+    expect(lines()).toEqual(
+      Array(10).fill(
+        "POST /api/artifacts 401 N ms: Send the publish token as: Authorization: Bearer <token>",
+      ),
+    );
+    await create();
+    expect(lines()).toHaveLength(1);
+    vi.advanceTimersByTime(60_000);
+    await flood();
+    expect(lines()).toHaveLength(10);
   });
 });
 
@@ -657,7 +744,8 @@ describe("over a real connection", () => {
   test("a client that disconnects while sending releases the next upload", async () => {
     const { hold, post, nextRequest, titles } = await listen();
     const log = vi.spyOn(console, "error");
-    onTestFinished(() => log.mockRestore());
+    const line = vi.spyOn(console, "log").mockImplementation(() => {});
+    onTestFinished(() => void vi.restoreAllMocks());
     const stuck = await hold("<title>Stuck</title>", 1000);
     const arrived = nextRequest();
     const next = post(HTML);
@@ -667,6 +755,9 @@ describe("over a real connection", () => {
     expect((await next).status).toBe(201);
     expect(await titles()).toEqual(["From the page"]);
     expect(log).not.toHaveBeenCalled();
+    expect(line.mock.calls[0]).toEqual([
+      expect.stringMatching(/^POST \/api\/artifacts 500 \d+ ms: client left$/),
+    ]);
   });
 
   test.each([

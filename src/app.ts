@@ -6,7 +6,7 @@ import { commentRoutes } from "./comments.ts";
 import type { Config } from "./config.ts";
 import { contentRoutes } from "./content.ts";
 import type { Db } from "./db.ts";
-import { BODY_IDLE_MS, bodyQueue } from "./http.ts";
+import { BODY_IDLE_MS, bodyQueue, requestLine } from "./http.ts";
 import { publicRoutes } from "./public.ts";
 import { reviewRoutes } from "./review.ts";
 
@@ -45,6 +45,10 @@ export function createApp(deps: AppDeps): Hono {
   // Everything under /api needs the publish token, so routes that must not are registered above apiRoutes.
   app.route("/api/siteping", commentRoutes(deps));
   app.route("/api", apiRoutes(deps, bodies));
+  app.onError((error, c) => {
+    console.error(requestLine(c), error);
+    return c.text("Internal Server Error", 500);
+  });
   app.notFound((c) =>
     /^\/api(\/|$)/.test(c.req.path) ? c.json({ error: "Not found" }, 404) : c.text("404 Not Found", 404),
   );

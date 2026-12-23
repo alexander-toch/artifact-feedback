@@ -29,13 +29,14 @@ export async function deleteExpired(
   for (const artifact of (await artifacts.list()).filter(dueBy(defaultDays, now))) {
     await yieldToOthers();
     if (signal?.aborted) break;
+    const start = `${artifact.slug.slice(0, 6)}…`;
     try {
       if (!(await artifacts.deleteUnchanged(artifact))) continue;
       deleted.push(artifact.slug);
       const days = artifact.expireAfterDays ?? defaultDays;
-      console.log(`Deleted artifact ${artifact.id} after ${days} days without activity`);
+      console.log(`Deleted artifact ${start} after ${days} days without activity`);
     } catch (error) {
-      console.error(`Could not delete expired artifact ${artifact.id}`, error);
+      console.error(`Could not delete expired artifact ${start}`, error);
     }
   }
   return deleted;

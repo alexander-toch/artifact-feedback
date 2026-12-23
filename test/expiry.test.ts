@@ -109,7 +109,9 @@ describe("deleteExpired", () => {
 
     expect(await slugs()).toEqual([young.slug]);
     expect(await rows()).toEqual({ artifacts: 1, files: 1, blobs: 1, chunks: 1, comments: 1, replies: 1 });
-    expect(log.mock.calls).toEqual([[`Deleted artifact ${old.id} after 30 days without activity`]]);
+    expect(log.mock.calls).toEqual([
+      [`Deleted artifact ${old.slug.slice(0, 6)}… after 30 days without activity`],
+    ]);
   });
 
   test("content that another artifact also has stays", async () => {
@@ -133,7 +135,9 @@ describe("deleteExpired", () => {
     const due = await artifact(8, 7);
     const early = await artifact(6, 7);
     expect(await deleteExpired(a, undefined, NOW)).toEqual([due.slug]);
-    expect(log.mock.calls).toEqual([[`Deleted artifact ${due.id} after 7 days without activity`]]);
+    expect(log.mock.calls).toEqual([
+      [`Deleted artifact ${due.slug.slice(0, 6)}… after 7 days without activity`],
+    ]);
 
     const long = await artifact(40, 90);
     expect(await deleteExpired(a, 30, NOW)).toEqual([]);
@@ -183,7 +187,9 @@ describe("deleteExpired", () => {
 
     expect(await slugs()).toEqual([stuck.slug]);
     expect(await rows()).toMatchObject({ comments: 1, replies: 1 });
-    expect(errors.mock.calls).toEqual([[`Could not delete expired artifact ${stuck.id}`, expect.anything()]]);
+    expect(errors.mock.calls).toEqual([
+      [`Could not delete expired artifact ${stuck.slug.slice(0, 6)}…`, expect.anything()],
+    ]);
   });
 
   test("content that cannot be removed is logged, and the artifact still counts as deleted", async () => {
