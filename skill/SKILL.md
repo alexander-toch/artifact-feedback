@@ -142,7 +142,7 @@ Repeat with the number in `nextPage` until that is `null`, before you change any
 - `element`: find it by `anchor` (the `data-feedback-anchor` key around it), then `text`, then `selector`.
 - `page`: the file and hash route the comment is on, not the page number of the list.
 - `version`: the version the reviewer saw. A later one may have fixed it already.
-- `replies`: they can change what is wanted. `team: true` marks those sent through this API.
+- `replies`: they can change what is wanted. `team: true` marks those sent through this API. A new one by a reviewer reopens a closed comment.
 
 ### 2. Sort
 

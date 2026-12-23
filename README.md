@@ -26,7 +26,7 @@ Coding agents write mockups, prototypes and reports as HTML. Getting feedback on
 
 <img src="docs/media/agent.png" width="560" alt="A terminal in which the agent reads two comments as JSON, publishes version 2, replies to one comment and resolves it. Output is shortened.">
 
-**4. Reviewers see the new version** with their comments, the replies and what is resolved. A pin moves along with its element. If the element is gone, the comment stays in the list without a pin.
+**4. Reviewers see the new version** with their comments, the replies and what is resolved. A pin moves along with its element. If the element is gone, the comment stays in the list without a pin. A reply by a reviewer opens a resolved comment again.
 
 <img src="docs/media/thread.png" width="560" alt="The comment about the phone number with the team's reply, It is optional now, and the field says so. Its status is Resolved.">
 

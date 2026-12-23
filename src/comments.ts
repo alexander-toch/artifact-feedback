@@ -130,7 +130,14 @@ export function commentRoutes({ config, db, artifacts, comments, bodyIdleMs = BO
       if (isDiskFull(error)) throw error;
       return undefined;
     },
-    hooks: { onCreated: touch, onCommentCreated: touch },
+    hooks: {
+      onCreated: touch,
+      // Not called for a repeated reply.
+      onCommentCreated: async (reply, { principal }) => {
+        await artifacts.reopen(reply.feedbackId);
+        await artifacts.touch(principal.artifactId);
+      },
+    },
   });
 
   // The preflight answer carries the CORS headers SitePing puts on every response to this origin.

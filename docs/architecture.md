@@ -79,7 +79,7 @@ While a page is visible, it asks once a minute for a newer version, and the widg
 3. The server decides what a reviewer can't be trusted with: the version comes from the grant, replies are never marked as team, and SitePing's required email is a fixed placeholder.
 4. SitePing stores several signals about the marked element, among them the `data-feedback-anchor` key around it. With these it finds the element again in the next version. SitePing takes the smallest element, or the keyed section, that contains the whole rectangle, so `snap.ts` first cuts off what a loosely drawn one has past the edge of its section. Every reader's browser runs the CSS selector and the XPath, and a crafted one could freeze it for minutes. So the server keeps only the forms SitePing itself writes.
 5. A comment belongs to an artifact, a file and its hash route, not to a version. That is why it carries over. Shown on another version, its text starts with `[v1]`.
-6. The agent reads the comments from `/api/artifacts/SLUG/feedback`, oldest first, 100 per page, and answers through `/api/feedback/ID`.
+6. The agent reads the comments from `/api/artifacts/SLUG/feedback`, oldest first, 100 per page, and answers through `/api/feedback/ID`. When a reviewer replies to a closed comment, it opens again, so that the agent finds the reply.
 
 A publish, a comment or a reply restarts an artifact's expiry. Views and status changes don't.
 

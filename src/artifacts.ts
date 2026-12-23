@@ -342,6 +342,13 @@ export class Artifacts {
     return row.projectName;
   }
 
+  async reopen(feedbackId: string): Promise<void> {
+    await this.#db.sitepingFeedback.updateMany({
+      where: { id: feedbackId, ...FILTERS.closed },
+      data: { status: "open", resolvedAt: null },
+    });
+  }
+
   // Replies by reviewers count together with their comments.
   async countComments(id: string): Promise<{ reviewers: number; team: number }> {
     const [{ comments, replies, team }] = await this.#db.$queryRaw<

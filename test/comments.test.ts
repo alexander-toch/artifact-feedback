@@ -426,6 +426,29 @@ test("creating and replying updates lastActivityAt; listing, resolving and repla
   expect(await active()).toBe(false);
 });
 
+test("a new reply by a reviewer reopens a closed comment, a repeated one does not", async () => {
+  const { db, artifacts, artifact, send, create, rows } = await setup();
+  const a = await artifact();
+  const { id } = await create(a.id, a.grant());
+  await create(a.id, a.grant(), { message: "Another" });
+  const close = (status: string) =>
+    db.sitepingFeedback.updateMany({ data: { status, resolvedAt: new Date() } });
+
+  for (const status of ["resolved", "wont_fix"]) {
+    await close(status);
+    const answer = reply(a.id, id);
+    expect((await send("POST", a.grant(), answer)).status).toBe(201);
+    const [first, second] = await rows();
+    expect(first).toMatchObject({ status: "open", resolvedAt: null });
+    expect(second).toMatchObject({ status, resolvedAt: expect.any(Date) });
+    expect((await artifacts.list())[0].openComments).toBe(1);
+
+    await close(status);
+    expect((await send("POST", a.grant(), answer)).status).toBe(201);
+    expect((await rows())[0]).toMatchObject({ status, resolvedAt: expect.any(Date) });
+  }
+});
+
 test("the 61st write within a minute for one artifact: 429", async () => {
   const { artifact, send, list, create } = await setup();
   const a = await artifact();
