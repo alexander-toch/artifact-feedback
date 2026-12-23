@@ -60,6 +60,9 @@ jobs:
         with:
           context: .
           platforms: linux/amd64
+          build-args: |
+            VERSION=${{ github.ref_name }}
+            COMMIT=${{ github.sha }}
           tags: artifact-feedback:ci
           outputs: type=docker,dest=${{ runner.temp }}/image.tar
           cache-from: type=gha

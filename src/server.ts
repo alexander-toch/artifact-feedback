@@ -27,7 +27,14 @@ const app = createApp({ config, db, artifacts, comments: new PrismaStore(db) });
 let stopExpiry = async () => {};
 
 const server = serve({ fetch: app.fetch, port: config.port }, ({ port }) => {
-  console.log(`Listening on port ${port}`);
+  const { VERSION, COMMIT } = process.env;
+  const { publicUrl, maxUploadBytes, reviewPassword, expireAfterDays } = config;
+  console.log(
+    `artifact-feedback ${VERSION || "dev"}${COMMIT ? ` (${COMMIT.slice(0, 7)})` : ""} on port ${port} for ${publicUrl}:`,
+    `uploads up to ${maxUploadBytes / 1024 / 1024} MB,`,
+    `review password ${reviewPassword ? "on" : "off"},`,
+    `expiry ${expireAfterDays ? `after ${expireAfterDays} days` : "off"}`,
+  );
   stopExpiry = startExpiry(artifacts, db, config.expireAfterDays);
 });
 shutdownOnSignal(

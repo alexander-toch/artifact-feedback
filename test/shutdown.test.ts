@@ -51,7 +51,7 @@ async function seed(dataDir: string) {
   await db.$disconnect();
 }
 
-async function start(prepare?: (dataDir: string) => Promise<void>) {
+async function start(prepare?: (dataDir: string) => Promise<void>, env: Record<string, string> = {}) {
   const dataDir = mkdtempSync(join(inject("templateDir"), "shutdown-"));
   cpSync(join(inject("templateDir"), "artifacts.db"), join(dataDir, "artifacts.db"));
   await prepare?.(dataDir);
@@ -64,6 +64,7 @@ async function start(prepare?: (dataDir: string) => Promise<void>) {
       PUBLIC_URL: `http://localhost:${port}`,
       PUBLISH_TOKEN: TOKEN,
       SECRET: "s".repeat(40),
+      ...env,
     },
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -71,7 +72,7 @@ async function start(prepare?: (dataDir: string) => Promise<void>) {
   onTestFinished(() => {
     child.kill("SIGKILL");
   });
-  await once(child.stdout, "data");
+  const [firstLine] = await once(child.stdout, "data");
 
   const refusing = () =>
     vi.waitFor(async () => {
@@ -82,7 +83,7 @@ async function start(prepare?: (dataDir: string) => Promise<void>) {
         socket.destroy();
       }
     });
-  return { dataDir, port, child, exited, refusing };
+  return { dataDir, port, child, exited, refusing, firstLine: String(firstLine) };
 }
 
 const answer = async (request: http.ClientRequest) => {
@@ -111,6 +112,25 @@ async function integrity(dataDir: string) {
   expect(check).toEqual([{ integrity_check: "ok" }]);
   return db;
 }
+
+test("the first line says what runs and how, without secrets", async () => {
+  const plain = await start(undefined, { VERSION: "", COMMIT: "" });
+  expect(plain.firstLine).toBe(
+    `artifact-feedback dev on port ${plain.port} for http://localhost:${plain.port}: ` +
+      "uploads up to 25 MB, review password off, expiry off\n",
+  );
+  const set = await start(undefined, {
+    VERSION: "0.1.0",
+    COMMIT: "0123456789abcdef",
+    REVIEW_PASSWORD: "open-sesame",
+    MAX_UPLOAD_MB: "50",
+    EXPIRE_AFTER_DAYS: "30",
+  });
+  expect(set.firstLine).toBe(
+    `artifact-feedback 0.1.0 (0123456) on port ${set.port} for http://localhost:${set.port}: ` +
+      "uploads up to 50 MB, review password on, expiry after 30 days\n",
+  );
+});
 
 test("SIGTERM lets a slow upload and a slow download finish, then exits 0", async () => {
   const { dataDir, port, child, exited, refusing } = await start(seed);

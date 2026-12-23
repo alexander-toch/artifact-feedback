@@ -22,12 +22,6 @@ RUN node scripts/licenses.mjs && npm prune --omit=dev --omit=optional && rm -rf 
 RUN chmod -R u=rwX,go=rX .
 
 FROM ${NODE_IMAGE}
-ARG VERSION=0.0.0
-LABEL org.opencontainers.image.title="artifact-feedback" \
-  org.opencontainers.image.description="Self-hosted server for HTML artifacts with review comments that coding agents can read" \
-  org.opencontainers.image.licenses="MIT" \
-  org.opencontainers.image.source="https://github.com/alexander-toch/artifact-feedback" \
-  org.opencontainers.image.version="${VERSION}"
 # Platforms like OpenShift run the container with any user of group 0.
 RUN apt-get update && apt-get install -y --no-install-recommends libssl3 tini && rm -rf /var/lib/apt/lists/* \
   && install -d -o node -g 0 -m 2775 /data
@@ -45,4 +39,14 @@ USER 1000:0
 VOLUME /data
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --start-interval=2s CMD ["node", "-e", "require('http').get({ port: process.env.PORT || 8080, path: '/healthz' }, (res) => process.exit(res.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+# Last, because they differ in every build.
+ARG VERSION=dev
+ARG COMMIT=
+LABEL org.opencontainers.image.title="artifact-feedback" \
+  org.opencontainers.image.description="Self-hosted server for HTML artifacts with review comments that coding agents can read" \
+  org.opencontainers.image.licenses="MIT" \
+  org.opencontainers.image.source="https://github.com/alexander-toch/artifact-feedback" \
+  org.opencontainers.image.version="${VERSION}" \
+  org.opencontainers.image.revision="${COMMIT}"
+ENV VERSION=${VERSION} COMMIT=${COMMIT}
 ENTRYPOINT ["tini", "--", "./docker-entrypoint.sh"]
