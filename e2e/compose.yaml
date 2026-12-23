@@ -13,7 +13,7 @@ services:
     environment:
       PUBLIC_URL: http://localhost:${E2E_BRANDED_PORT}
       REVIEW_PASSWORD: open-sesame
-      BRAND_NAME: Norda Consulting
+      BRAND_NAME: Example Studio
       # Bright on purpose: white text would not be readable on it.
       BRAND_COLOR: "#ffe600"
       BRAND_LOGO: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI5NiIgaGVpZ2h0PSIyNCI+PHJlY3Qgd2lkdGg9Ijk2IiBoZWlnaHQ9IjI0IiByeD0iNCIgZmlsbD0iIzFmMmEzNyIvPjxjaXJjbGUgY3g9IjE0IiBjeT0iMTIiIHI9IjYiIGZpbGw9IiNmZmU2MDAiLz48L3N2Zz4=

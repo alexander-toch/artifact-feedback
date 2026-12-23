@@ -14,7 +14,7 @@ import {
 import { html, section } from "./pages.ts";
 
 const WIDTHS = [320, 360, 719, 720, 768, 900, 1280];
-const LONG_BRAND = "Norda Consulting and Partners International Holding";
+const LONG_BRAND = "Example Studio and Partners International Holding";
 const TITLE = "Onboarding, findings of the second quarter and a proposal for the steering group";
 
 const tooWide = (page: Page) =>
@@ -56,7 +56,7 @@ async function checkBar(page: Page, what: string, notes: boolean) {
 
 for (const [server, brands] of [
   [PLAIN, [""]],
-  [BRANDED, ["Norda Consulting", LONG_BRAND, `${LONG_BRAND}, without a logo`]],
+  [BRANDED, ["Example Studio", LONG_BRAND, `${LONG_BRAND}, without a logo`]],
 ] as const) {
   test(`the bar fits at every width ${server === PLAIN ? "without" : "with"} a brand`, async ({ page }) => {
     test.slow();
@@ -94,7 +94,7 @@ test("the password page and the not-found page fit, and show the whole brand nam
   const { url } = await publish(html("Private", section("Text")), { server: BRANDED });
   for (const address of [url, `${BRANDED}/a/unknown`]) {
     await page.goto(address);
-    const brand = page.getByText("Norda Consulting");
+    const brand = page.getByText("Example Studio");
     await atEveryWidth(page, address, async (_, where) => {
       const cut = await brand.evaluate((name) => name.scrollWidth - name.clientWidth);
       expect.soft(cut, `${where}: brand name cut by`).toBeLessThanOrEqual(0);
