@@ -18,14 +18,20 @@ export class DiskAlmostFull extends Error {
   }
 }
 
+const codeOf = (error: unknown) => (error as { code?: unknown } | null)?.code;
+
+// Until the next COMMIT that works. Prisma throws P2028 instead of SQLite's error, without a link to it.
+let failedCommit: unknown;
+const sqliteError = (error: unknown) => (codeOf(error) === "P2028" && failedCommit) || error;
+
 // Logs the error and gives the answer to it.
 export function diskFull(error: unknown): { error: string } {
-  console.error("The disk is full or almost full", error);
+  console.error("The disk is full or almost full", sqliteError(error));
   return { error: DISK_FULL };
 }
 
 export const isDiskFull = (error: unknown): boolean =>
-  error instanceof DiskAlmostFull || (error as { code?: unknown } | null)?.code === "SQLITE_FULL";
+  error instanceof DiskAlmostFull || codeOf(sqliteError(error)) === "SQLITE_FULL";
 
 // The stock adapter has one connection and runs plain queries inside whatever transaction is open on it,
 // so another request's rollback would discard them. Here they wait for the transaction to end.
@@ -71,10 +77,14 @@ function endingWith(tx: Transaction, ended: () => void): Transaction {
   // Prisma skips commit() and rollback() when their statement fails, which would block the database for good.
   tx.executeRaw = async (query) => {
     try {
-      return await executeRaw(query);
+      const changes = await executeRaw(query);
+      if (query.sql === "COMMIT") failedCommit = undefined;
+      return changes;
     } catch (error) {
-      if (query.sql === "COMMIT")
+      if (query.sql === "COMMIT") {
+        failedCommit = error;
         await executeRaw({ sql: "ROLLBACK", args: [], argTypes: [] }).catch(() => {});
+      }
       if (query.sql === "COMMIT" || query.sql === "ROLLBACK") await tx.rollback();
       // SQLite already rolled back by itself, for example on a full disk.
       if (query.sql === "ROLLBACK" && /no transaction is active/.test(String(error))) return 0;

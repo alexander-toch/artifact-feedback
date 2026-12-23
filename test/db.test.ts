@@ -2,9 +2,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
+import { PrismaBetterSQLite3 } from "@prisma/adapter-better-sqlite3";
 import { PrismaStore } from "@siteping/adapter-prisma";
-import { beforeEach, describe, expect, test, vi } from "vitest";
-import { DiskAlmostFull, isDiskFull, requireSpace, unknownMigrations } from "../src/db.ts";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
+import { DiskAlmostFull, diskFull, isDiskFull, requireSpace, unknownMigrations } from "../src/db.ts";
 import { testDb } from "./helpers.ts";
 
 vi.mock("node:fs/promises", async (original) => ({
@@ -141,4 +142,61 @@ test("a deleted comment and its author's name leave the database file", async ()
   expect(bytes.includes("kept-text")).toBe(true);
   expect(bytes.includes("deleted-text")).toBe(false);
   expect(bytes.includes("deleted-name")).toBe(false);
+});
+
+test("a commit that fails on a full disk is recognized and logged with SQLite's error", async () => {
+  // A size limit fails before the commit, so SQLite's answer on a full volume is imitated.
+  const full = Object.assign(new Error("database or disk is full"), { code: "SQLITE_FULL" });
+  let isFull = true;
+  const connect = PrismaBetterSQLite3.prototype.connect;
+  const spy = vi.spyOn(PrismaBetterSQLite3.prototype, "connect").mockImplementation(async function (
+    this: PrismaBetterSQLite3,
+  ) {
+    const connection = await connect.call(this);
+    const start = connection.startTransaction.bind(connection);
+    connection.startTransaction = async (level) => {
+      const tx = await start(level);
+      const execute = tx.executeRaw.bind(tx);
+      tx.executeRaw = async (query) => {
+        if (isFull && query.sql === "COMMIT") throw full;
+        return execute(query);
+      };
+      return tx;
+    };
+    return connection;
+  });
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => {
+    log.mockRestore();
+    spy.mockRestore();
+  });
+  const db = await testDb();
+  const version = (number: number) =>
+    db.artifact.create({ data: { slug: `s${number}`, title: "A", versions: { create: { number } } } });
+
+  for (const write of [
+    () => version(1),
+    () => db.$transaction([version(1)]),
+    () => db.$transaction((tx) => tx.artifact.create({ data: { slug: "t", title: "T" } })),
+  ]) {
+    const failure = await write().catch((error) => error);
+    expect(isDiskFull(failure)).toBe(true);
+    diskFull(failure);
+    expect(log).toHaveBeenLastCalledWith("The disk is full or almost full", full);
+  }
+
+  isFull = false;
+  await version(2);
+  expect(await db.artifact.count()).toBe(1);
+  const late = await db
+    .$transaction(
+      async (tx) => {
+        await setTimeout(30);
+        await tx.artifact.count();
+      },
+      { timeout: 10 },
+    )
+    .catch((error) => error);
+  expect(late).toMatchObject({ code: "P2028" });
+  expect(isDiskFull(late)).toBe(false);
 });
