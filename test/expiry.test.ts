@@ -386,7 +386,7 @@ describe("startExpiry", () => {
     await vi.advanceTimersByTimeAsync(3 * HOUR);
     expect(list).toHaveBeenCalledTimes(6);
     expect(content).toHaveBeenCalledTimes(1);
-    expect(comments).toHaveBeenCalledTimes(1);
+    expect(comments).toHaveBeenCalledTimes(5);
 
     await stop();
     await vi.advanceTimersByTimeAsync(3 * HOUR);
@@ -443,7 +443,7 @@ describe("startExpiry", () => {
     await stop();
   });
 
-  test("a failed clean-up is logged, and not tried again before the next start", async () => {
+  test("a failed clean-up is logged, and only comments are tried again before the next start", async () => {
     fakeTimers();
     vi.spyOn(a, "list").mockResolvedValue([]);
     const content = vi.spyOn(a, "removeUnusedContent").mockRejectedValue(new Error("locked"));

@@ -53,7 +53,8 @@ async function announce(artifacts: Artifacts, defaultDays: number | undefined, i
   console.log(on + due);
 }
 
-// Expiry runs hourly, the clean-up once per start. The returned function stops both and waits for a step.
+// Hourly, except for unused content, which only a crash leaves behind. The returned function stops it and
+// waits for a running step.
 export function startExpiry(
   artifacts: Artifacts,
   defaultDays: number | undefined,
@@ -75,6 +76,10 @@ export function startExpiry(
       console.error(`Could not remove leftover ${what}`, error);
     }
   };
+  const hourlyRun = async () => {
+    await expire();
+    await cleanUp("comments", (signal) => artifacts.removeOrphanedComments(signal));
+  };
   const start = (step: () => Promise<unknown>) => {
     running ??= step().finally(() => {
       running = undefined;
@@ -87,11 +92,10 @@ export function startExpiry(
   let hourly: NodeJS.Timeout | undefined;
   const first = setTimeout(() => {
     start(async () => {
-      await expire();
-      await cleanUp("comments", (signal) => artifacts.removeOrphanedComments(signal));
+      await hourlyRun();
       await cleanUp("unused files", (signal) => artifacts.removeUnusedContent(signal));
     });
-    hourly = setInterval(() => start(expire), RUN_EVERY_MS).unref();
+    hourly = setInterval(() => start(hourlyRun), RUN_EVERY_MS).unref();
   }, firstRunMs).unref();
   return async () => {
     stopped.abort();
