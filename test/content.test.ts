@@ -554,6 +554,62 @@ describe("clients that do not read", () => {
     expect(reads.slice(24)).toEqual(["other.bin"]);
   });
 
+  test("requests behind another one on the same connection take no place", async () => {
+    const { base, unread, load, reads } = await attacked();
+    const socket = await unread(`${base}/large.bin`);
+    socket.write(`GET ${base}/large.bin HTTP/1.1\r\nHost: x\r\n\r\n`.repeat(30));
+    await sleep(200);
+    expect(await load(`${base}/other.bin`)).toBe(OTHER.data.length);
+    expect(reads).toEqual(["large.bin", "other.bin"]);
+  });
+
+  test("requests on one connection are answered one after the other", async () => {
+    const { base, unread, reads } = await attacked();
+    const socket = await unread(`${base}/other.bin`);
+    socket.write(`GET ${base}/third.bin HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`);
+    let size = 0;
+    socket.on("data", (chunk) => {
+      size += chunk.length;
+    });
+    await once(socket.resume(), "close");
+    expect(reads).toEqual(["other.bin", "third.bin"]);
+    expect(size).toBeGreaterThan(2 * OTHER.data.length);
+  });
+
+  test("a client that leaves with requests not yet in the queue costs no other client its place", async () => {
+    const { base, flood, unread, load, reads } = await attacked();
+    const [first] = await flood(base, 24);
+    first.write(`GET ${base}/third.bin HTTP/1.1\r\nHost: x\r\n\r\n`.repeat(3));
+    const other = load(`${base}/other.bin`);
+    await sleep(100);
+    const leaving = await unread(`${base}/large.bin`);
+    leaving.write(`GET ${base}/third.bin HTTP/1.1\r\nHost: x\r\n\r\n`.repeat(3));
+    await sleep(100);
+    leaving.destroy();
+    await sleep(100);
+    first.destroy();
+    expect(await other).toBe(OTHER.data.length);
+    expect(reads.slice(24)).toEqual(["other.bin"]);
+  });
+
+  test("clients that leave before the queue take no place", async () => {
+    const { base, artifacts, unread, load, reads } = await attacked();
+    const find = artifacts.file.bind(artifacts);
+    let gone = () => {};
+    const left = new Promise<void>((resolve) => (gone = resolve));
+    const file = vi.spyOn(artifacts, "file").mockImplementation(async (...args) => {
+      await left;
+      return find(...args);
+    });
+    const leaving = await Promise.all(Array.from({ length: 24 }, () => unread(`${base}/large.bin`)));
+    await vi.waitFor(() => expect(file).toHaveBeenCalledTimes(24));
+    for (const socket of leaving) socket.destroy();
+    await sleep(100);
+    gone();
+    expect(await load(`${base}/other.bin`)).toBe(OTHER.data.length);
+    expect(reads).toEqual(["other.bin"]);
+  });
+
   test("a body without progress is closed, which gives its place back", async () => {
     const { base, flood, load } = await attacked(300);
     const [first] = await flood(base, 24);

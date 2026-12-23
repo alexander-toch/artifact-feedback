@@ -85,6 +85,10 @@ export function bodyQueue(idleMs: number) {
         resolve(true);
         return;
       }
+      if (incoming.socket.destroyed) {
+        resolve(false);
+        return;
+      }
       // Counted apart, so that a flood of large files does not hold up the page and its small files.
       const key = `${artifactId} ${size > LARGE_BODY_BYTES ? "large" : "small"}`;
       let started = false;
@@ -97,13 +101,19 @@ export function bodyQueue(idleMs: number) {
           resolve(true);
         },
       };
-      waiting.push(request);
+      const enqueue = () => {
+        waiting.push(request);
+        startNext();
+      };
       whenSentOrClosed(incoming.socket, outgoing, () => {
         if (started) sending.splice(sending.indexOf(key), 1);
-        else waiting.splice(waiting.indexOf(request), 1);
+        else if (waiting.includes(request)) waiting.splice(waiting.indexOf(request), 1);
+        outgoing.off("socket", enqueue);
         resolve(false);
         startNext();
       });
-      startNext();
+      // A pipelined response gets the socket only when the one before it is sent.
+      if (outgoing.socket) enqueue();
+      else outgoing.once("socket", enqueue);
     });
 }
