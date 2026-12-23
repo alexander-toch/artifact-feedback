@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
-import type { Db } from "./db.ts";
+import { type Db, requireSpace } from "./db.ts";
 import { exclusive } from "./exclusive.ts";
 import type { Expirable } from "./expiry.ts";
 import { type Grant, slugHash } from "./tokens.ts";
@@ -398,6 +398,10 @@ export class Artifacts {
   }
 
   async #store(files: StoredFile[]) {
+    await requireSpace(
+      this.#db,
+      files.reduce((sum, { data }) => sum + data.length, 0),
+    );
     const rows = [];
     for (const { path, contentType, data } of files) {
       await yieldToOthers();

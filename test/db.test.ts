@@ -1,7 +1,15 @@
+import { statfs } from "node:fs/promises";
 import { setTimeout } from "node:timers/promises";
-import { expect, test } from "vitest";
-import { unknownMigrations } from "../src/db.ts";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { DiskAlmostFull, isDiskFull, requireSpace, unknownMigrations } from "../src/db.ts";
 import { testDb } from "./helpers.ts";
+
+vi.mock("node:fs/promises", async (original) => ({
+  ...(await original<typeof import("node:fs/promises")>()),
+  statfs: vi.fn(),
+}));
+
+const MB = 1024 * 1024;
 
 test("sets the SQLite pragmas", async () => {
   const db = await testDb();
@@ -52,4 +60,50 @@ test("unknownMigrations names what a newer version has added", async () => {
   expect(await unknownMigrations(db)).toEqual([]);
   await db.$executeRaw`INSERT INTO _prisma_migrations (id, checksum, migration_name) VALUES ('n', '', '29990101000000_newer')`;
   expect(await unknownMigrations(db)).toEqual(["29990101000000_newer"]);
+});
+
+describe("requireSpace", () => {
+  const volume = (total: number, free: number) =>
+    vi.mocked(statfs).mockResolvedValue({ bsize: 4096, blocks: total / 4096, bavail: free / 4096 } as never);
+
+  beforeEach(() => void vi.mocked(statfs).mockReset());
+
+  test("counts the upload as base64 and keeps 100 MB free", async () => {
+    const db = await testDb();
+    volume(10_000 * MB, 140 * MB);
+    await requireSpace(db, 29 * MB);
+    await expect(requireSpace(db, 31 * MB)).rejects.toBeInstanceOf(DiskAlmostFull);
+  });
+
+  test("keeps a fifth of a small volume free", async () => {
+    const db = await testDb();
+    volume(100 * MB, 60 * MB);
+    await requireSpace(db, 29 * MB);
+    await expect(requireSpace(db, 31 * MB)).rejects.toBeInstanceOf(DiskAlmostFull);
+  });
+
+  test("counts the free pages inside the database", async () => {
+    const db = await testDb();
+    volume(10_000 * MB, 100 * MB);
+    await expect(requireSpace(db, 6 * MB)).rejects.toBeInstanceOf(DiskAlmostFull);
+    const { id } = await db.artifact.create({ data: { slug: "a", title: "x".repeat(9 * MB) } });
+    await db.artifact.delete({ where: { id } });
+    await requireSpace(db, 6 * MB);
+  });
+
+  test("allows everything where the volume does not tell its size", async () => {
+    const db = await testDb();
+    volume(0, 0);
+    await requireSpace(db, 500 * MB);
+  });
+});
+
+test("isDiskFull recognizes a refused upload and SQLite's own error, and no other", async () => {
+  const db = await testDb();
+  const [{ page_count }] = await db.$queryRawUnsafe<[{ page_count: bigint }]>("PRAGMA page_count");
+  await db.$queryRawUnsafe(`PRAGMA max_page_count = ${page_count}`);
+  const failure = await db.artifact.create({ data: { slug: "a", title: "x".repeat(MB) } }).catch((e) => e);
+  expect(isDiskFull(failure)).toBe(true);
+  expect(isDiskFull(new DiskAlmostFull())).toBe(true);
+  for (const other of [new Error("full"), null, "full"]) expect(isDiskFull(other)).toBe(false);
 });

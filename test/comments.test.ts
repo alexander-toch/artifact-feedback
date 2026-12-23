@@ -849,6 +849,28 @@ test("a place is given back once when the client leaves before the answer", asyn
   expect(done).toHaveBeenCalledOnce();
 });
 
+test("a comment on a full disk is a 507 and logged as such", async () => {
+  const { db, artifact, send, list, create } = await setup();
+  const a = await artifact();
+  const { id } = await create(a.id, a.grant());
+  const [{ page_count }] = await db.$queryRawUnsafe<[{ page_count: bigint }]>("PRAGMA page_count");
+  await db.$queryRawUnsafe(`PRAGMA max_page_count = ${page_count}`);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => log.mockRestore());
+
+  let res: Response;
+  do res = await send("POST", a.grant(), feedback(a.id, { message: "m".repeat(MAX_COMMENT) }));
+  while (res.status === 201);
+
+  expect(res.status).toBe(507);
+  expect(res.headers.get("access-control-allow-origin")).toBe("null");
+  expect(((await res.json()) as { error: string }).error).toMatch(/^The server's disk is almost full/);
+  expect(log).toHaveBeenLastCalledWith("The disk is full or almost full", expect.any(Error));
+  const body = { id, projectName: a.id, status: "resolved" };
+  expect((await send("PATCH", a.grant(), body)).status).toBe(200);
+  expect((await list(a.id, a.grant())).find((each) => each.id === id)?.status).toBe("resolved");
+});
+
 // Over real sockets, because only they know when a response has been sent.
 async function listening(bodyIdleMs?: number) {
   const context = await setup(bodyIdleMs);

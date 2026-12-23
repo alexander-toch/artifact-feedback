@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { createSitepingHandler } from "@siteping/server";
 import { type Context, Hono } from "hono";
 import type { AppDeps } from "./app.ts";
+import { diskFull, isDiskFull } from "./db.ts";
 import { exclusive } from "./exclusive.ts";
 import { BODY_IDLE_MS, bindings, failWhenIdle, matches, SMALL_BODY_BYTES, whenSentOrClosed } from "./http.ts";
 import { Limiter } from "./limiter.ts";
@@ -123,6 +124,11 @@ export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_I
       !feedback.urlPattern || feedback.urlPattern === `v${principal.version}`
         ? feedback
         : { ...feedback, message: `[${feedback.urlPattern}] ${feedback.message}` },
+    // SitePing would answer 500; thrown again, it reaches onError below.
+    describeError: (error) => {
+      if (isDiskFull(error)) throw error;
+      return undefined;
+    },
     hooks: { onCreated: touch, onCommentCreated: touch },
   });
 
@@ -149,6 +155,7 @@ export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_I
   const routes = new Hono();
 
   routes.onError((error, c) => {
+    if (isDiskFull(error)) return refuse(c.req.raw, 507, diskFull(error).error);
     if (!c.req.raw.signal.aborted) console.error(error);
     return refuse(c.req.raw, 500, "Internal server error");
   });

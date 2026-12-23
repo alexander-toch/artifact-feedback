@@ -428,6 +428,36 @@ describe("errors", () => {
   });
 });
 
+describe("a full disk", () => {
+  const error = "The server's disk is almost full. Delete artifacts or enlarge the volume.";
+
+  async function full() {
+    const context = await setup();
+    const { slug } = await context.create();
+    const [{ page_count }] = await context.db.$queryRawUnsafe<[{ page_count: bigint }]>("PRAGMA page_count");
+    await context.db.$queryRawUnsafe(`PRAGMA max_page_count = ${page_count}`);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => log.mockRestore());
+    return { ...context, slug, log };
+  }
+
+  test("is a 507 that says what to do, and is logged as such", async () => {
+    const { send, slug, log } = await full();
+    for (const path of ["/api/artifacts", `/api/artifacts/${slug}/versions?base=1`]) {
+      const res = await send(path, "x".repeat(500_000));
+      expect(res.status).toBe(507);
+      expect(await res.json()).toEqual({ error });
+    }
+    expect(log.mock.calls).toEqual(Array(2).fill(["The disk is full or almost full", expect.any(Error)]));
+  });
+
+  test("deleting still works, and then publishing", async () => {
+    const { send, call, slug } = await full();
+    expect((await call("DELETE", `/api/artifacts/${slug}`)).status).toBe(204);
+    expect((await send("/api/artifacts")).status).toBe(201);
+  });
+});
+
 describe("over a real connection", () => {
   async function listen(env?: Record<string, string>, bodyIdleMs?: number) {
     const context = await setup(env, bodyIdleMs);

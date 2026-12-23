@@ -1,10 +1,16 @@
 import { createHash, randomBytes } from "node:crypto";
+import { statfs } from "node:fs/promises";
 import { PrismaStore } from "@siteping/adapter-prisma";
 import { beforeEach, expect, test, vi } from "vitest";
 import { Artifacts, CHUNK_BYTES, NotFound, Outdated, type StoredFile } from "../src/artifacts.ts";
-import type { Db } from "../src/db.ts";
+import { type Db, DiskAlmostFull } from "../src/db.ts";
 import { slugHash } from "../src/tokens.ts";
 import { testDb } from "./helpers.ts";
+
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<typeof import("node:fs/promises")>();
+  return { ...real, statfs: vi.fn(real.statfs) };
+});
 
 let db: Db;
 let a: Artifacts;
@@ -414,4 +420,19 @@ test("content is marked complete only after its last chunk", async () => {
   const { id } = await a.create("Big", [html(new Uint8Array(3 * CHUNK_BYTES))]);
   expect(await db.blob.findMany({ select: { complete: true } })).toEqual([{ complete: true }]);
   expect(await chunks(id, 1)).toHaveLength(3);
+});
+
+test("an upload that does not fit is refused before anything is stored", async () => {
+  const { slug } = await a.create("Kept", [html("kept")]);
+  const chunks = vi.spyOn(db.blobChunk, "createMany");
+  for (const upload of [
+    () => a.create("New", bigAndSmall),
+    () => a.publish(slug, bigAndSmall, { base: 1, force: false }),
+  ]) {
+    // Room for the reserve and one of the two files.
+    vi.mocked(statfs).mockResolvedValueOnce({ bsize: 1, blocks: 1e9, bavail: 105e6 + 1e6 } as never);
+    await expect(upload()).rejects.toBeInstanceOf(DiskAlmostFull);
+  }
+  expect(chunks).not.toHaveBeenCalled();
+  expect(await stored()).toEqual([1, 1]);
 });

@@ -16,6 +16,7 @@ import {
   type ReplyRow,
   type StoredFile,
 } from "./artifacts.ts";
+import { diskFull, isDiskFull } from "./db.ts";
 import { exclusive } from "./exclusive.ts";
 import { expiresAt } from "./expiry.ts";
 import { BODY_IDLE_MS, type BodyQueue, bindings, failWhenIdle, SMALL_BODY_BYTES } from "./http.ts";
@@ -260,6 +261,7 @@ export function apiRoutes(
     if (error instanceof NotFound || isStoreNotFound(error)) return c.json({ error: "Not found" }, 404);
     if (error instanceof Outdated) return c.json({ error: error.message, latest: error.latest }, 409);
     if (error instanceof UploadError) return c.json({ error: error.message }, error.status);
+    if (isDiskFull(error)) return c.json(diskFull(error), 507);
     if (!c.req.raw.signal.aborted) console.error(error);
     return c.json({ error: "Internal server error" }, 500);
   });

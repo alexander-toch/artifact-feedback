@@ -1,10 +1,31 @@
 import { readdirSync } from "node:fs";
-import { resolve } from "node:path";
+import { statfs } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { PrismaBetterSQLite3 } from "@prisma/adapter-better-sqlite3";
 import sqlite, { type PrismaClient } from "../generated/sqlite/index.js";
 import { exclusive } from "./exclusive.ts";
 
 export type Db = PrismaClient;
+
+// Kept free, so that comments and deletions still work when uploads no longer fit.
+const RESERVE_BYTES = 100 * 1024 * 1024;
+const DISK_FULL = "The server's disk is almost full. Delete artifacts or enlarge the volume.";
+
+export class DiskAlmostFull extends Error {
+  override name = "DiskAlmostFull";
+  constructor() {
+    super(DISK_FULL);
+  }
+}
+
+// Logs the error and gives the answer to it.
+export function diskFull(error: unknown): { error: string } {
+  console.error("The disk is full or almost full", error);
+  return { error: DISK_FULL };
+}
+
+export const isDiskFull = (error: unknown): boolean =>
+  error instanceof DiskAlmostFull || (error as { code?: unknown } | null)?.code === "SQLITE_FULL";
 
 // The stock adapter has one connection and runs plain queries inside whatever transaction is open on it,
 // so another request's rollback would discard them. Here they wait for the transaction to end.
@@ -71,6 +92,19 @@ export async function openDb(dataDir: string): Promise<Db> {
     await db.$queryRawUnsafe(`PRAGMA ${pragma}`);
   }
   return db;
+}
+
+// Throws unless content of this size fits and leaves the reserve, or a fifth of a small volume, free.
+export async function requireSpace(db: Db, contentBytes: number): Promise<void> {
+  const [{ file, unused }] = await db.$queryRaw<[{ file: string; unused: bigint }]>`
+    SELECT file, freelist_count * page_size AS unused
+    FROM pragma_database_list, pragma_freelist_count, pragma_page_size WHERE name = 'main'`;
+  const { bavail, blocks, bsize } = await statfs(dirname(file));
+  // Some network file systems do not tell their size.
+  if (blocks === 0) return;
+  const base64Bytes = (contentBytes * 4) / 3;
+  const reserve = Math.min(RESERVE_BYTES, (blocks * bsize) / 5);
+  if (bavail * bsize + Number(unused) < base64Bytes + reserve) throw new DiskAlmostFull();
 }
 
 // Migrations in the database that this version does not have.
