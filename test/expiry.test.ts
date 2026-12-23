@@ -276,7 +276,9 @@ describe("leftovers", () => {
   });
 
   test("keeps the comments of an artifact created during the search", async () => {
-    const groupBy = db.sitepingFeedback.groupBy.bind(db.sitepingFeedback) as (args: unknown) => never;
+    const groupBy = db.sitepingFeedback.groupBy.bind(db.sitepingFeedback) as (
+      args: unknown,
+    ) => Promise<never>;
     vi.spyOn(db.sitepingFeedback, "groupBy").mockImplementationOnce((async (args: unknown) => {
       const found = await groupBy(args);
       await comment((await a.create("New", [html("new")])).id);

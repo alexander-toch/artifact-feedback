@@ -222,7 +222,7 @@ test.describe("a foreign page inside the frame", () => {
   });
 
   const answersIn = (page: Page) => artifactRoot(page).evaluate("answers");
-  const seenIn = (page: Page) => artifactRoot(page).evaluate("seen") as Promise<Record<string, string>>;
+  const seenIn = (page: Page): Promise<Record<string, string>> => artifactRoot(page).evaluate("seen");
 
   test("gets no name, grant or referrer, also after a rename", async ({ page, noise }) => {
     noise.allow(/127\.0\.0\.1/);
@@ -294,7 +294,7 @@ test("only the page shown last hears of a new name, only over its port, and noth
   });
   await nameButton(page).click();
   await giveName(page, "Robin");
-  const heard = () => artifactRoot(page).evaluate("heard") as Promise<{ type: string; name: string }[][]>;
+  const heard = (): Promise<{ type: string; name: string }[][]> => artifactRoot(page).evaluate("heard");
   await expect.poll(async () => (await heard())[1].at(-1)).toEqual({ type: "af:name", name: "Robin" });
   expect((await heard())[0].filter(({ type }) => type === "af:name")).toEqual([]);
   const before = await heard();

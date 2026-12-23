@@ -94,8 +94,12 @@ async function readHtml(body: ReadableStream<Uint8Array>, maxBytes: number): Pro
   return { path: "index.html", contentType: text("text/html"), data };
 }
 
-type Pax = Record<string, string> | null;
-type TarInternals = { _decodeLongHeader(data: Buffer): void; _pax: Pax; _paxGlobal: Pax };
+type Pax = Partial<Record<string, string>> | null;
+type TarInternals = {
+  _decodeLongHeader: (this: TarInternals, data: Buffer) => void;
+  _pax: Pax;
+  _paxGlobal: Pax;
+};
 
 // tar-stream merges the global PAX header into each later one, also into headers that never become an
 // entry, so the keys have to be counted as each header is decoded.
@@ -278,6 +282,7 @@ const ATTRIBUTE = /(?<![\w.-])(src|href|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^
 function rootAbsolutePaths(html: string): string[] {
   const found = new Set<string>();
   for (const [, name, double, single, bare] of html.matchAll(ATTRIBUTE)) {
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- only one group matches
     const value = double ?? single ?? bare;
     // Splitting srcset at whitespace keeps the commas inside data: URIs from looking like paths.
     // Lazily, because a srcset can have millions of entries.

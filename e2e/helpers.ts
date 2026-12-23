@@ -128,7 +128,7 @@ function listen(context: BrowserContext, noise: string[]) {
   });
   context.on("request", (request) => {
     const { protocol, origin } = new URL(request.url());
-    if (/^http/.test(protocol) && ![PLAIN, BRANDED].includes(origin))
+    if (protocol.startsWith("http") && ![PLAIN, BRANDED].includes(origin))
       noise.push(`other host: ${request.url()}`);
   });
 }

@@ -101,7 +101,7 @@ test.each([
 
 test("the first 401 says that the grant has run out", async () => {
   const told = vi.fn();
-  expired.then(told);
+  void expired.then(told);
   answer = { status: 500, headers: {} };
   await fetch(`${API}?url=1`);
   expect(told).not.toHaveBeenCalled();

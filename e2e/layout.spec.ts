@@ -48,7 +48,7 @@ async function checkBar(page: Page, what: string, notes: boolean) {
       .evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect));
     const inOrder = boxes.every(({ left, top }, i) => {
       const before = boxes[i - 1];
-      return !before || top > before.bottom - 8 || left > before.left;
+      return i === 0 || top > before.bottom - 8 || left > before.left;
     });
     expect.soft(inOrder, `${where}: controls are in the order of the tab key`).toBe(true);
   });

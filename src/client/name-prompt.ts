@@ -28,7 +28,7 @@ export function namePrompt(name: string | null, ask: () => void) {
       if (visit?.field.isConnected) visit.field.focus();
     },
     // The widget draws an open thread anew, with a new field in the same place.
-    replaced(field: Field) {
+    replaced(this: void, field: Field) {
       if (visit) visit.field = field;
     },
   };

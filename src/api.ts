@@ -140,7 +140,7 @@ async function readPatch(c: Context): Promise<{ title?: string; expireAfterDays?
     if (!patch.title || [...patch.title].length > MAX_TITLE) return null;
   }
   if (expireAfterDays !== undefined) {
-    const days = expireAfterDays as number;
+    const days = expireAfterDays as number | null;
     if (days !== null && !(Number.isInteger(days) && days >= 0 && days <= MAX_DAYS)) return null;
     patch.expireAfterDays = days;
   }
@@ -164,7 +164,7 @@ const toReply = ({ id, authorName, authorRole, body, createdAt }: ReplyRow): Rep
 });
 
 function toItem(row: FeedbackRow): FeedbackItem {
-  const element = row.annotations[0];
+  const element = row.annotations.at(0);
   return {
     id: row.id,
     status: row.status as FeedbackStatus,

@@ -80,6 +80,7 @@ function followArtifact(parts: Element[], host: Element): void {
     if (!frame && parts.some((part) => !part.isConnected)) {
       frame = requestAnimationFrame(() => {
         frame = 0;
+        // oxlint-disable-next-line typescript/no-unnecessary-condition -- the body can be gone
         for (const part of parts) if (!part.isConnected) document.body?.append(part);
       });
     }
@@ -123,6 +124,7 @@ function start(
 
   shield();
   const before = new Set(document.body.children);
+  // oxlint-disable-next-line typescript/unbound-method -- only run with call()
   const attach = Element.prototype.attachShadow;
   Element.prototype.attachShadow = function (init) {
     return attach.call(this, { ...init, mode: "open" });
@@ -167,7 +169,7 @@ function start(
   tidy(root, write);
   followArtifact(parts, host);
   keepLive({ widget, root, headers, openedId: () => openedId, onReplaced: prompt.replaced });
-  expired.then(() => port.postMessage({ type: "af:expired" } satisfies FrameToPage));
+  void expired.then(() => port.postMessage({ type: "af:expired" } satisfies FrameToPage));
 }
 
 function connect(page: Window): void {

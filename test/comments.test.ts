@@ -798,7 +798,7 @@ test("list responses are built one at a time", async () => {
     return original(query);
   });
 
-  const responses = await Promise.all([a, b, a, b, a].map((x) => get(x.id, x.grant())));
+  const responses = await Promise.all([a, b, a, b, a].map(async (x) => get(x.id, x.grant())));
   expect(responses.map((res) => res.status)).toEqual([200, 200, 200, 200, 200]);
   expect(most).toBe(1);
 });

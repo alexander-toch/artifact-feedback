@@ -479,6 +479,7 @@ describe("over a real connection", () => {
     const partial = (
       part: string | Buffer,
       length: number,
+      // oxlint-disable-next-line typescript/no-unnecessary-type-assertion -- widens the type
       { headers = auth as Record<string, string>, type = "text/html", path = "/api/artifacts" } = {},
     ) => {
       const req = request(`${origin}${path}`, {
@@ -616,7 +617,7 @@ describe("over a real connection", () => {
     const { partial } = await listen({}, 500);
     const slow = partial("<p>", 24, { type });
     let answered = false;
-    slow.answer.then(() => {
+    void slow.answer.then(() => {
       answered = true;
     });
     for (let i = 0; i < 7; i++) {

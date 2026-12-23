@@ -70,7 +70,7 @@ async function shell(answer: RequestListener) {
       },
     });
     child.stdin.end();
-    interrupted?.then(() => process.kill(-(child.pid as number), "SIGINT"));
+    void interrupted?.then(() => process.kill(-(child.pid as number), "SIGINT"));
     const [out, err, [code]] = await Promise.all([
       text(child.stdout),
       text(child.stderr),

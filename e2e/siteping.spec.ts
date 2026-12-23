@@ -23,6 +23,7 @@ const sources = ["src/client/widget.ts", "src/client/live.ts"];
 const usedByWidget = () => {
   const code = sources.map((path) => readFileSync(path, "utf8")).join("\n");
   const strings = [...code.matchAll(/`([^`\n]+)`|"([^"\n]+)"|'([^'\n]+)'/g)].map(
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- only one group matches
     ([, template, double, single]) => template?.replace(/="\$\{[^}]*\}"/g, "") ?? double ?? single,
   );
   return strings
@@ -69,7 +70,7 @@ test("every name of SitePing's own that the widget and these tests rely on still
   await threadIsReady(page);
   await look();
 
-  const missing = (await artifactRoot(page).evaluate("names.filter((name) => !seen.has(name))")) as string[];
+  const missing: string[] = await artifactRoot(page).evaluate("names.filter((name) => !seen.has(name))");
   // Never shown here, so it can only be looked up in the code.
   const code = await (await fetch(`${PLAIN}/widget.js`)).text();
   if (!code.includes(SITEPING.namePrompt.slice(1))) missing.push(SITEPING.namePrompt);

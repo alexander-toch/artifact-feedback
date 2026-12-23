@@ -39,6 +39,7 @@ export function keepLive({ widget, root, headers, openedId, onReplaced }: Live):
     id ? root.querySelector<HTMLElement>(`.sp-card[data-feedback-id="${CSS.escape(id)}"]`) : null;
 
   async function changed(): Promise<boolean> {
+    // oxlint-disable-next-line unicorn/no-useless-spread -- a copy, as request() re-adds the entry
     for (const [url, { etag }] of [...shownLists]) {
       const response = await request(url, {
         headers: etag ? { ...headers, "If-None-Match": etag } : headers,
@@ -105,10 +106,11 @@ export function keepLive({ widget, root, headers, openedId, onReplaced }: Live):
     }
   }
 
-  const timer = setInterval(check, POLL_MS);
-  document.addEventListener("visibilitychange", check);
-  expired.then(() => {
+  const tick = () => void check();
+  const timer = setInterval(tick, POLL_MS);
+  document.addEventListener("visibilitychange", tick);
+  void expired.then(() => {
     clearInterval(timer);
-    document.removeEventListener("visibilitychange", check);
+    document.removeEventListener("visibilitychange", tick);
   });
 }

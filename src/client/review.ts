@@ -147,7 +147,7 @@ if (versions) {
 
 load.onclick = () => location.assign(page.url);
 
-const polling = setInterval(async () => {
+async function checkLatest(): Promise<void> {
   if (document.hidden) return;
   try {
     const res = await fetch(`${page.url}/latest`);
@@ -161,4 +161,5 @@ const polling = setInterval(async () => {
   } catch {
     // Offline or restarting: the next round tries again.
   }
-}, POLL_MS);
+}
+const polling = setInterval(() => void checkLatest(), POLL_MS);

@@ -165,7 +165,7 @@ test("an unchanged list is answered with 304, and nothing is drawn again", async
       send.call(this, body);
     };
   });
-  const statuses = () => artifactRoot(page).evaluate("statuses.splice(0)") as Promise<number[]>;
+  const statuses = (): Promise<number[]> => artifactRoot(page).evaluate("statuses.splice(0)");
   const poll = async () => {
     await nextPoll(page, LIST);
     await expect.poll(() => artifactRoot(page).evaluate("statuses.length")).toBeGreaterThan(0);
