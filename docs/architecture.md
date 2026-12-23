@@ -33,7 +33,7 @@ flowchart TB
 
 | Where                                      | What it does                                                               |
 | ------------------------------------------ | -------------------------------------------------------------------------- |
-| `docker-entrypoint.sh`                     | Checks the data folder, runs the migrations, starts the server             |
+| `docker-entrypoint.sh`                     | Checks and locks the data folder, runs the migrations, starts the server   |
 | `src/server.ts`, `src/app.ts`              | Start, stop and the routes                                                 |
 | `src/api.ts`                               | `/api`: what agents use. Everything needs the publish token.               |
 | `src/review.ts`, `src/review-page.ts`      | `/a/SLUG`: the review page, the password form and the session              |
@@ -81,7 +81,7 @@ While a page is visible, it asks once a minute for a newer version, and the widg
 5. A comment belongs to an artifact, a file and its hash route, not to a version. That is why it carries over. The route `#/` counts as none, because it shows the start page too. Shown on another version, its text starts with `[v1]`.
 6. The agent reads the comments from `/api/artifacts/SLUG/feedback`, oldest first, 100 per page, and answers through `/api/feedback/ID`. When a reviewer replies to a closed comment, it opens again, so that the agent finds the reply.
 
-A publish, a comment or a reply restarts an artifact's expiry. Views and status changes don't.
+A publish, a comment or a reply restarts an artifact's expiry. Views and status changes don't. The time is recorded before a comment is stored, and the expiry deletes an artifact only if that time is still the one it has seen. So a comment that comes in at the last moment keeps its artifact.
 
 ## Trust boundaries
 
@@ -103,16 +103,27 @@ An artifact's scripts have its grant, because it is in their address. They could
 - An artifact has versions, and a version has a list of paths. Each path points to content by its hash. The slug is only an address, so replacing a link moves nothing.
 - Content is split into chunks of 256 KB, each a row with base64 text. It counts as complete only after its last chunk. A crash can leave unused content, but never a version with half a file.
 - Reading and writing go chunk by chunk, with a pause for other requests in between. SQLite calls block the process while they run.
-- Deleting an artifact removes its versions, its comments and the content that no other artifact uses. SQLite overwrites deleted data (`secure_delete`), and the hourly clean-up empties the write-ahead log.
+- Deleting an artifact removes its versions, its comments and the content that no other artifact uses. Versions and comments are tied to it by foreign keys, so a comment that arrives during the deletion is refused and never left behind. SQLite overwrites deleted data (`secure_delete`), and the hourly clean-up empties the write-ahead log.
 - An upload has to leave 100 MB free, and a comment 50 MB. On volumes under 500 MB it is a fifth and a tenth. A full SQLite database can't even delete.
+- The data folder is the only one the container writes to, so its root can be read-only. The server keeps SQLite's temporary data in memory, and migrations put theirs into the data folder.
 
 ## Upgrades and going back
 
-Migrations run before the server starts, and `/healthz` answers only after them. If one fails, the server stays off, and the message says how to continue. Stop the old instance first and back up the data folder: the database is `artifacts.db` with the files beside it whose names start the same.
+Migrations run before the server starts, and `/healthz` answers only after them. If one fails, the server stays off, and the message says how to continue. Before an update, make a [backup](../README.md#backup) and stop the old instance. The new one doesn't start next to it.
 
-An older image also starts on a newer database. It logs a warning with the migrations it doesn't know. That works only as long as migrations don't take away what the previous release uses, so write them that way: add columns with a default, as `blob_complete` does, and remove old ones a release later.
+An older image also starts on a newer database. It logs a warning with the migrations it doesn't know. That works only as long as migrations don't take away what the previous release uses, so write them that way: add columns with a default, as `blob_complete` does, and remove old ones a release later. A migration that rebuilds a table does it in one transaction, as `feedback_artifact` does, so a failure leaves the old table as it was.
 
 On `SIGTERM` the server takes no new requests and gives running ones 10 seconds. Then it waits for a running clean-up step and closes the database. That is where the 15 seconds for stopping come from.
+
+## What is logged
+
+Everything goes to standard output and error. The first line names the version, the commit and the settings that matter, without secrets. After that:
+
+- one line for each write by an agent, and for each of its requests that is refused or fails: method, path, status, duration and the reason, such as `POST /api/artifacts/Ab3xYz…/versions 409 12 ms: The latest version is 3`
+- at most 10 lines a minute for requests without the publish token, so nobody can fill the disk with them
+- errors with a stack trace and the request they belong to, and what the expiry has deleted
+
+Of a slug or a grant only the first six characters appear, because the whole one opens the artifact. Titles, names and comments aren't logged, and neither are page views.
 
 ## Why it is like this
 
@@ -128,6 +139,6 @@ On `SIGTERM` the server takes no new requests and gives running ones 10 seconds.
 
 **Limits on lists and downloads.** A response that a client doesn't read stays in memory. 340 connections that started a 24 MB file and never read it reached the limit of the container. So there are at most 64 files on their way, and a response without progress for 30 seconds is cut off. Further files wait, the newest request first, because behind a flood the oldest would wait for all of it. Lists of comments are built whole and can be larger, so only 4 per artifact and 6 in total may be unfinished. More are answered with 429, and the widget tries again.
 
-**One instance.** The queues, the locks around publishing and deleting, and the counters of the limits are in the memory of the process. A second one wouldn't know of them.
+**One instance.** The queues, the locks around publishing and deleting, and the counters of the limits are in the memory of the process. A second one wouldn't know of them, and uploads would lose files. So `docker-entrypoint.sh` locks the data folder before the migrations, and a second instance on it stops with a message. The system frees the lock when the process ends, however it ends. Where a file system has no locks, the log has a warning instead.
 
 **Leftover content is removed once per start.** Only a crash leaves content that no version uses, and after a crash comes a start. The clean-up runs 10 minutes later, together with the first check for expired artifacts. That leaves time to correct a wrong `EXPIRE_AFTER_DAYS` or a wrong clock before anything is deleted. The expiry then runs every hour.

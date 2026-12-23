@@ -119,6 +119,28 @@ Everything is set through environment variables. The server doesn't start with a
 
 `openssl rand -hex 32` makes a good token or secret.
 
+The image also sets `NODE_OPTIONS=--max-old-space-size=256`, the heap for a container with 512 MB. Set it to about half of the memory if you give it more.
+
+## Backup
+
+Everything is in `/data/artifacts.db`. Copying that file while the server runs can give you a broken copy, so let SQLite write one. The volume needs room for it:
+
+```bash
+docker compose exec server node --no-warnings -e \
+  "new (require('node:sqlite').DatabaseSync)('/data/artifacts.db').exec(\"VACUUM INTO '/data/backup.db'\")"
+docker compose cp server:/data/backup.db backup.db
+docker compose exec server rm /data/backup.db
+```
+
+To restore it, stop the server and replace the database. The files `artifacts.db-wal` and `artifacts.db-shm` belong to the old one and have to go:
+
+```bash
+docker compose stop
+docker compose run --rm -T --entrypoint sh server \
+  -c 'rm -f /data/artifacts.db-* && cat > /data/artifacts.db' < backup.db
+docker compose up -d
+```
+
 ## Security
 
 **Who can do what.** Anyone with a link, and the password if you set one, can read all versions of that artifact and its comments, add comments and replies under any name, and resolve or reopen them. They can't delete, publish or see other artifacts. Links have 128 random bits, so nobody guesses them, and your agent can replace a leaked one. Whoever has the publish token can do everything. There is one token per deployment, and no record of who used it.
@@ -150,10 +172,11 @@ There are no limits per IP address.
 - HTTPS, through a proxy in front. The server speaks only HTTP.
 - A host name of its own. A path such as `example.com/feedback` doesn't work.
 - A proxy that lets uploads through. Allow a little more than `MAX_UPLOAD_MB`; nginx stops at 1 MB by default.
-- One instance, never two at once, also not during an update. The data belongs on a local disk, because SQLite isn't safe on network shares.
+- One instance at a time. A second one on the same data refuses to start, so stop the old one first when you update.
+- A local disk for the data. SQLite isn't safe on network shares, and the check for a second instance may not work there.
 - At least 15 seconds to stop. Docker's default is 10, so set it as `compose.yaml` does.
 - A synchronized clock. Access to pages and the expiry of artifacts depend on it.
-- Backups. Stop the server before you copy its data folder.
+- [Backups](#backup), also before each update.
 
 Found a hole? [Report it privately](SECURITY.md). That page also lists what is accepted by design.
 
