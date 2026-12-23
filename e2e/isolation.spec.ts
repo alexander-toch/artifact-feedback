@@ -195,7 +195,9 @@ test.describe("a foreign page inside the frame", () => {
   });
 });
 
-test("only the page shown last hears of a new name, and only over its port", async ({ page }) => {
+test("only the page shown last hears of a new name, only over its port, and nothing of a cancelled one", async ({
+  page,
+}) => {
   const recorder = `<script>const strays = []; addEventListener("message", (event) => strays.push(event.data))</script>`;
   const { url } = await publish(html("Ports", section("Text"), recorder));
   await open(page, url, { name: "Dana" });
@@ -215,6 +217,12 @@ test("only the page shown last hears of a new name, and only over its port", asy
   const heard = () => artifactRoot(page).evaluate("heard") as Promise<{ type: string; name: string }[][]>;
   await expect.poll(async () => (await heard())[1].at(-1)).toEqual({ type: "af:name", name: "Robin" });
   expect((await heard())[0].filter(({ type }) => type === "af:name")).toEqual([]);
+  const before = await heard();
+  await nameButton(page).click();
+  await page.keyboard.press("Escape");
+  await expect(nameDialog(page)).toBeHidden();
+  await settle(page);
+  expect(await heard()).toEqual(before);
   expect(await artifactRoot(page).evaluate("strays")).toEqual([]);
 });
 
