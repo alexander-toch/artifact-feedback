@@ -225,6 +225,25 @@ test("a comment corrected after its answer was lost is stored as a comment of it
   expect((await feedback(slug)).map(({ message }) => message)).toEqual(["First wording", "Second wording"]);
 });
 
+test("a page that inserts its own HTML again keeps one working widget", async ({ page }) => {
+  const again = `<div id="copy"></div><script>
+    const insert = async () => {
+      const text = await (await fetch("index.html")).text();
+      const tag = text.slice(text.lastIndexOf("<script"));
+      copy.append(document.createRange().createContextualFragment(tag));
+      await new Promise((resolve) => copy.lastElementChild.addEventListener("load", resolve));
+    };
+  </script>`;
+  const { slug, url } = await publish(html("Again", section("Text") + again));
+  await open(page, url, { name: "Dana" });
+  await artifactRoot(page).evaluate("insert()");
+  await settle(page);
+  await expect(widget(page)).toHaveCount(1);
+  await comment(page, region(page, "Text"), "Once");
+  await expect(pins(page)).toHaveCount(1);
+  expect(await feedback(slug)).toHaveLength(1);
+});
+
 test("a comment with a crafted place freezes nobody's page", async ({ page }) => {
   const rows = "<div><p>Row <b>with</b> <i>text</i></p></div>".repeat(300);
   const { slug, url } = await publish(html("Crafted", section("Text") + rows));

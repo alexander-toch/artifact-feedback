@@ -193,9 +193,15 @@ function connect(page: Window): void {
   page.postMessage(hello, location.origin, [port2]);
 }
 
+// On the document, because every copy of this script has variables of its own.
+const STARTED = Symbol.for("artifact-feedback");
+
 try {
   // top and not parent: scripts can overwrite parent, and the review page is always the top window.
-  if (top && top !== window) connect(top);
+  if (top && top !== window && !(STARTED in document)) {
+    Object.assign(document, { [STARTED]: true });
+    connect(top);
+  }
 } catch (error) {
   warn(error);
 }
