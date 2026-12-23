@@ -13,7 +13,8 @@
     "generate": "CHECKPOINT_DISABLE=1 prisma generate --schema prisma/sqlite/schema.prisma",
     "dev": "npm run build && export DATA_DIR=\"${DATA_DIR:-./data}\" && mkdir -p \"$DATA_DIR\" && CHECKPOINT_DISABLE=1 DATABASE_URL=\"file:$(cd \"$DATA_DIR\" && pwd)/artifacts.db\" prisma migrate deploy --schema prisma/sqlite/schema.prisma && node --watch src/server.ts",
     "build": "node scripts/build.mjs",
-    "lint": "biome check .",
+    "lint": "oxlint && oxfmt --check",
+    "format": "oxfmt",
     "typecheck": "tsc",
     "test": "vitest run",
     "e2e": "playwright test"
@@ -30,12 +31,14 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
-    "@biomejs/biome": "^2.6.11",
     "@playwright/test": "1.66.1",
     "@siteping/adapter-kit": "0.2.1",
     "@siteping/widget": "0.12.7",
     "@types/node": "^22.20.8",
     "esbuild": "^0.28.2",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   },
