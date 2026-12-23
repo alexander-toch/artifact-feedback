@@ -5,7 +5,8 @@ export function pagePath(pathname: string, hash: string, grant: string): string 
   const clean = (part: string) => part.replaceAll(`/c/${grant}`, "").replaceAll(grant, "");
   const path = clean(pathname).replace(/^\/*/, "/").replace(/\/$/, "/index.html");
   const route = hash.startsWith("#/") ? clean(hash.split("?")[0]) : "";
-  return (path + route).slice(0, MAX_URL);
+  // A link to #/ leads to the same view as the page without a hash.
+  return (path + (route === "#/" ? "" : route)).slice(0, MAX_URL);
 }
 
 // From the first of these addresses that has one.

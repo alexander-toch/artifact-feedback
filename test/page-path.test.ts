@@ -12,7 +12,9 @@ test.each([
   ["/c/GRANT/index.html", "#pricing", "/index.html"],
   ["/c/GRANT/index.html", "#/checkout", "/index.html#/checkout"],
   ["/c/GRANT/index.html", "#/checkout?step=2", "/index.html#/checkout"],
-  ["/c/GRANT/", "#/", "/index.html#/"],
+  ["/c/GRANT/", "#/", "/index.html"],
+  ["/c/GRANT/", "#/?step=1", "/index.html"],
+  ["/c/GRANT/", "#/c/GRANT/", "/index.html"],
   // What a router in the artifact makes of the address.
   ["/dashboard", "", "/dashboard"],
   ["/", "", "/index.html"],

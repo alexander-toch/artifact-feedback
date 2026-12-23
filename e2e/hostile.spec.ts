@@ -286,7 +286,7 @@ for (const [when, code] of [
     const moved = await artifactRoot(page).evaluate(() => !location.pathname.startsWith("/c/"));
     await comment(page, region(page, "Text"), "On the route");
     const [stored] = await feedback(slug);
-    const expected = when.includes("grant") ? "/app/index.html#/" : "/dashboard";
+    const expected = when.includes("grant") ? "/app/index.html" : "/dashboard";
     expect(stored).toMatchObject({ author: "Dana", page: moved ? expected : "/index.html" });
     expect(JSON.stringify(stored)).not.toContain(grant);
 
