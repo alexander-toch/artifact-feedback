@@ -449,6 +449,15 @@ test("a new reply by a reviewer reopens a closed comment, a repeated one does no
   }
 });
 
+test("a reply leaves a comment that is in progress as it is", async () => {
+  const { store, artifact, send, create, rows } = await setup();
+  const a = await artifact();
+  const { id } = await create(a.id, a.grant());
+  await store.updateFeedback(id, { status: "in_progress", resolvedAt: null });
+  await send("POST", a.grant(), reply(a.id, id));
+  expect(await rows()).toMatchObject([{ status: "in_progress" }]);
+});
+
 test("the 61st write within a minute for one artifact: 429", async () => {
   const { artifact, send, list, create } = await setup();
   const a = await artifact();
@@ -659,7 +668,7 @@ test("a comment or reply has at most 2000 characters", async () => {
 test("control characters are stripped from comments and replies, except tab and newline", async () => {
   const { artifact, send, create, rows } = await setup();
   const a = await artifact();
-  const dirty = "\u0000a\u0007b\r\nc\td\re\u007f\u0085f\u001b[0m\n";
+  const dirty = "\u0000a\u0007\u{E0041}\u{E007F}b\r\nc\td\re\u007f\u0085f\u001b[0m\n";
   const thread = await create(a.id, a.grant(), { message: dirty });
   const res = await send("POST", a.grant(), reply(a.id, thread.id, { body: dirty }));
   expect(res.status).toBe(201);

@@ -27,7 +27,8 @@ test("every locale has every text, none empty", () => {
 
 test("a name is trimmed, loses control characters and ends at 80 characters", () => {
   expect(cleanName("  Dana \u0007\n")).toBe("Dana");
-  expect(cleanName(" \t\u0000 ")).toBe("");
+  expect(cleanName(" \t\u0000\u{E0041} ")).toBe("");
+  expect(cleanName("Da\u{E0000}n\u{E007F}a")).toBe("Dana");
   expect(cleanName("👩".repeat(81))).toBe("👩".repeat(80));
   expect(cleanName(`${"a".repeat(79)} b`)).toBe("a".repeat(79));
 });

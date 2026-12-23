@@ -30,11 +30,13 @@ export type PageData = {
 };
 
 // Control characters take six bytes each in a response and mean nothing in a comment.
-export const plainText = (text: string) => text.replaceAll("\r\n", "\n").replace(/[^\P{Cc}\t\n]/gu, "");
+// U+E0000 to U+E007F spell out text that people can't see and agents can read.
+export const plainText = (text: string) =>
+  text.replaceAll("\r\n", "\n").replace(/[^\P{Cc}\t\n]|[\u{E0000}-\u{E007F}]/gu, "");
 
 // Empty when nothing usable is left.
 export const cleanName = (name: string) =>
-  Array.from(name.replace(/\p{Cc}/gu, "").trim())
+  Array.from(name.replace(/[\p{Cc}\u{E0000}-\u{E007F}]/gu, "").trim())
     .slice(0, MAX_NAME)
     .join("")
     .trim();
