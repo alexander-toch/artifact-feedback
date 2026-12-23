@@ -108,6 +108,8 @@ export async function openDb(dataDir: string): Promise<Db> {
     "foreign_keys=ON",
     // Or deleted comments and names stay readable in the file.
     "secure_delete=ON",
+    // Or a folder of a few hundred files needs a writable /tmp.
+    "temp_store=MEMORY",
   ];
   for (const pragma of pragmas) {
     await db.$queryRawUnsafe(`PRAGMA ${pragma}`);

@@ -12,7 +12,6 @@ services:
       SECRET: local-only-secret-not-for-deployment
     volumes: ["data:/data"]
     read_only: true
-    tmpfs: [/tmp]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 512m

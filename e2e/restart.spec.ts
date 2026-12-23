@@ -15,6 +15,16 @@ import {
 } from "./helpers.ts";
 import { compose } from "./servers.ts";
 
+// One after the other, because they share a server and one of them stops it.
+test.describe.configure({ mode: "default" });
+
+test("publishes a folder of 500 files, although only the data folder is writable", async () => {
+  const files = Array.from({ length: 499 }, (_, i) => [`${i}.txt`, String(i)]);
+  expect(await publish({ "index.html": "<p>x</p>", ...Object.fromEntries(files) })).toMatchObject({
+    version: 1,
+  });
+});
+
 test("comments survive docker compose restart", async ({ page }) => {
   const { slug, url } = await publish("examples/demo");
   const delivery = artifact(page).getByRole("region", { name: "Delivery", exact: true });

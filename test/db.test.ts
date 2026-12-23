@@ -29,6 +29,7 @@ test("sets the SQLite pragmas", async () => {
   expect(await db.$queryRawUnsafe("PRAGMA journal_mode")).toEqual([{ journal_mode: "wal" }]);
   expect(await db.$queryRawUnsafe("PRAGMA busy_timeout")).toEqual([{ timeout: 5000n }]);
   expect(await db.$queryRawUnsafe("PRAGMA foreign_keys")).toEqual([{ foreign_keys: 1n }]);
+  expect(await db.$queryRawUnsafe("PRAGMA temp_store")).toEqual([{ temp_store: 2n }]);
 });
 
 test("a write survives the rollback of a transaction that was open at the same time", async () => {

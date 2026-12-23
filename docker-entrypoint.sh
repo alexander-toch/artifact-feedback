@@ -31,7 +31,8 @@ done
 
 export DATABASE_URL="file:$data/artifacts.db"
 # Only from the folder of the schema does Prisma see that it needs no query engine, which the image lacks.
-output=$(cd prisma/sqlite && ../../node_modules/.bin/prisma migrate deploy 2>&1) || {
+# The temporary files of a large table may find no other writable folder.
+output=$(cd prisma/sqlite && SQLITE_TMPDIR=$data ../../node_modules/.bin/prisma migrate deploy 2>&1) || {
   failed=$(printf %s "$output" | sed -n '/P3009/,$s/^The `\([^`]*\)` migration started .* failed$/\1/p')
   [ -z "$failed" ] || output="$output
 
