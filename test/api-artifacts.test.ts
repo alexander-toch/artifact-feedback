@@ -661,4 +661,25 @@ describe("over a real connection", () => {
     expect(await titles()).toEqual(["Last", "First"]);
     expect(log).not.toHaveBeenCalled();
   });
+
+  test.each([
+    ["one file", "text/html", async () => randomBytes(12 * 1024 * 1024)],
+    [
+      "a folder",
+      "application/gzip",
+      () => folder({ "index.html": "x", "a.bin": randomBytes(12 * 1024 * 1024) }),
+    ],
+  ])("a download of %s that the client stops reading is closed", async (_, type, body) => {
+    const { create, origin } = await listen({ MAX_UPLOAD_MB: "20" }, 300);
+    const { slug } = await create("", await body(), type);
+    const socket = connect(Number(new URL(origin).port), "127.0.0.1").pause();
+    socket.on("error", () => {});
+    const path = `/api/artifacts/${slug}/versions/latest`;
+    socket.write(`GET ${path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${TOKEN}\r\n\r\n`);
+    await sleep(1000);
+    socket.resume();
+    await vi.waitFor(() => expect(socket.destroyed).toBe(true), { timeout: 3000 });
+    expect(socket.bytesRead).toBeGreaterThan(0);
+    expect(socket.bytesRead).toBeLessThan(12 * 1024 * 1024);
+  });
 });

@@ -3,7 +3,7 @@ import { Readable } from "node:stream";
 import { type Context, Hono } from "hono";
 import type { AppDeps } from "./app.ts";
 import type { Artifacts, FileInfo } from "./artifacts.ts";
-import { matches } from "./http.ts";
+import { type BodyQueue, matches } from "./http.ts";
 import { verifyGrant } from "./tokens.ts";
 
 // Never allow-same-origin: artifacts run arbitrary scripts.
@@ -44,7 +44,7 @@ function stream(artifacts: Artifacts, file: FileInfo, start: number, end: number
   return Readable.toWeb(source) as ReadableStream<Uint8Array<ArrayBuffer>>;
 }
 
-export function contentRoutes({ config, artifacts }: AppDeps): Hono {
+export function contentRoutes({ config, artifacts }: AppDeps, myTurn: BodyQueue): Hono {
   const content = new Hono();
   const notFound = (c: Context) => c.text("404 Not Found", 404);
   const widget = widgetTag(config.publicUrl);
@@ -108,6 +108,7 @@ export function contentRoutes({ config, artifacts }: AppDeps): Hono {
     const status = range ? 206 : 200;
     // A HEAD must not open the stream: hono drops the body without cancelling it.
     if (method === "HEAD") return c.body(null, status, headers);
+    if (!(await myTurn(c, grant.artifactId, end - start + 1))) return c.body(null);
     return c.body(stream(artifacts, file, start, end, tail), status, headers);
   });
 

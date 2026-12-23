@@ -18,7 +18,7 @@ import {
 } from "./artifacts.ts";
 import { exclusive } from "./exclusive.ts";
 import { expiresAt } from "./expiry.ts";
-import { BODY_IDLE_MS, bindings, failWhenIdle, SMALL_BODY_BYTES } from "./http.ts";
+import { BODY_IDLE_MS, type BodyQueue, bindings, failWhenIdle, SMALL_BODY_BYTES } from "./http.ts";
 import {
   cleanName,
   MAX_COMMENT,
@@ -194,7 +194,10 @@ const fileName = (title: string) =>
     .slice(0, 80)
     .replace(/^[.-]+|(?<![.-])[.-]+$/g, "") || "artifact";
 
-export function apiRoutes({ config, artifacts, comments, bodyIdleMs = BODY_IDLE_MS }: AppDeps): Hono {
+export function apiRoutes(
+  { config, artifacts, comments, bodyIdleMs = BODY_IDLE_MS }: AppDeps,
+  myTurn: BodyQueue,
+): Hono {
   const api = new Hono();
   const token = digest(config.publishToken);
   // SitePing types replies as optional, for stores without a table for them.
@@ -297,6 +300,7 @@ export function apiRoutes({ config, artifacts, comments, bodyIdleMs = BODY_IDLE_
     const files = await artifacts.files(artifact.id, number);
     // Empty when the artifact was deleted after get().
     if (files.length === 0) throw new NotFound();
+    if (!(await myTurn(c, artifact.id, Infinity))) return c.body(null);
     const single = files.length === 1 && files[0].path === "index.html";
     const name = `${fileName(artifact.title)}-v${number}.${single ? "html" : "tar.gz"}`;
     c.header("Content-Type", single ? files[0].contentType : "application/gzip");

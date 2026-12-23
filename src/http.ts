@@ -6,6 +6,10 @@ import type { Context } from "hono";
 import { UploadError } from "./upload.ts";
 
 export const BODY_IDLE_MS = 30_000;
+// Bodies sent at once. One that the client does not read keeps about 1 MB in memory.
+const MAX_BODIES = 64;
+const MAX_BODIES_PER_ARTIFACT = 24;
+const LARGE_BODY_BYTES = 1024 * 1024;
 export const SMALL_BODY_BYTES = 64 * 1024;
 
 // Empty when there is no Node server, as with app.request().
@@ -56,4 +60,50 @@ export function whenSentOrClosed(socket: Socket, response: ServerResponse, done:
   const stop = finished(response, end);
   socket.setMaxListeners(socket.getMaxListeners() + 1);
   socket.once("close", end);
+}
+
+export type BodyQueue = ReturnType<typeof bodyQueue>;
+
+// Resolves when the response may send its body, with false if the client left before that.
+export function bodyQueue(idleMs: number) {
+  const sending: string[] = [];
+  const waiting: { key: string; start: () => void }[] = [];
+
+  const startNext = () => {
+    if (sending.length >= MAX_BODIES) return;
+    // The newest first: behind a flood of unread requests, the oldest would wait for all of them.
+    const next = waiting.findLastIndex(
+      ({ key }) => sending.filter((other) => other === key).length < MAX_BODIES_PER_ARTIFACT,
+    );
+    if (next >= 0) waiting.splice(next, 1)[0].start();
+  };
+
+  return (c: Context, artifactId: string, size: number) =>
+    new Promise<boolean>((resolve) => {
+      const { incoming, outgoing } = bindings(c);
+      if (!incoming || !outgoing) {
+        resolve(true);
+        return;
+      }
+      // Counted apart, so that a flood of large files does not hold up the page and its small files.
+      const key = `${artifactId} ${size > LARGE_BODY_BYTES ? "large" : "small"}`;
+      let started = false;
+      const request = {
+        key,
+        start() {
+          started = true;
+          sending.push(key);
+          outgoing.setTimeout(idleMs, () => outgoing.destroy());
+          resolve(true);
+        },
+      };
+      waiting.push(request);
+      whenSentOrClosed(incoming.socket, outgoing, () => {
+        if (started) sending.splice(sending.indexOf(key), 1);
+        else waiting.splice(waiting.indexOf(request), 1);
+        resolve(false);
+        startNext();
+      });
+      startNext();
+    });
 }

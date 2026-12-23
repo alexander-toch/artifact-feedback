@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { get, request, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, connect, type Socket } from "node:net";
 import { buffer } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { serve } from "@hono/node-server";
 import { PrismaStore } from "@siteping/adapter-prisma";
-import { expect, onTestFinished, test, vi } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { createApp } from "../src/app.ts";
 import { Artifacts, CHUNK_BYTES, type StoredFile } from "../src/artifacts.ts";
 import { loadConfig } from "../src/config.ts";
@@ -39,7 +39,7 @@ const FILES = [
   file("100%.txt", "text/plain; charset=utf-8", "percent"),
 ];
 
-async function setup(files: StoredFile[] = FILES, publicUrl = PUBLIC_URL) {
+async function setup(files: StoredFile[] = FILES, publicUrl = PUBLIC_URL, bodyIdleMs?: number) {
   const config = loadConfig({
     PUBLIC_URL: publicUrl,
     PUBLISH_TOKEN: "t".repeat(32),
@@ -47,7 +47,7 @@ async function setup(files: StoredFile[] = FILES, publicUrl = PUBLIC_URL) {
   });
   const db = await testDb();
   const artifacts = new Artifacts(db);
-  const app = createApp({ config, db, artifacts, comments: new PrismaStore(db) });
+  const app = createApp({ config, db, artifacts, comments: new PrismaStore(db), bodyIdleMs });
 
   const publish = async (contents: StoredFile[]) => {
     const { id, slug } = await artifacts.create("T", contents);
@@ -453,4 +453,141 @@ test("a failing read breaks the transfer and is logged once", async () => {
   await sleep(50);
   expect(log.mock.calls).toEqual([[failure]]);
   expect(unhandled).not.toHaveBeenCalled();
+});
+
+describe("clients that do not read", () => {
+  // Far more than the socket buffers of both sides take.
+  const LARGE = file("large.bin", "application/octet-stream", new Uint8Array(CHUNK_BYTES * 48));
+  const OTHER = file("other.bin", "application/octet-stream", new Uint8Array(CHUNK_BYTES * 5));
+  const THIRD = { ...OTHER, path: "third.bin" };
+  const SMALL = file("small.txt", "text/plain", "small");
+
+  async function attacked(bodyIdleMs?: number) {
+    const context = await setup(
+      [html("index.html", PAGE), LARGE, OTHER, THIRD, SMALL],
+      PUBLIC_URL,
+      bodyIdleMs,
+    );
+    const origin = await listen(context.app);
+    const sockets: Socket[] = [];
+    onTestFinished(() => {
+      for (const socket of sockets) socket.destroy();
+    });
+    const reads: string[] = [];
+    const read = context.artifacts.read.bind(context.artifacts);
+    vi.spyOn(context.artifacts, "read").mockImplementation((...args) => {
+      reads.push(args[0].path);
+      return read(...args);
+    });
+    // Sends the request and reads nothing of the answer.
+    const unread = async (path: string) => {
+      const socket = connect(Number(new URL(origin).port), "127.0.0.1").pause();
+      socket.on("error", () => {});
+      sockets.push(socket);
+      await once(socket, "connect");
+      socket.write(`GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n`);
+      return socket;
+    };
+    const load = async (path: string) => {
+      const [res] = await once(get(`${origin}${path}`, { agent: false }), "response");
+      return (await buffer(res)).length;
+    };
+    // Takes every place that the first link can get, and leaves the given number waiting.
+    const flood = async (base: string, places: number, waiting = 0) => {
+      const before = reads.length;
+      const taken = await Promise.all(
+        Array.from({ length: places + waiting }, () => unread(`${base}/large.bin`)),
+      );
+      await vi.waitFor(() => expect(reads).toHaveLength(before + places), { timeout: 5000 });
+      return taken;
+    };
+    return { ...context, reads, unread, load, flood };
+  }
+
+  test("one link streams 24 large bodies at once, and all links together 64", async () => {
+    const { base, publish, flood, reads } = await attacked();
+    const [second, third] = [await publish([LARGE]), await publish([LARGE])];
+    await flood(base, 24, 10);
+    await flood(second.base, 24, 10);
+    await flood(third.base, 16, 10);
+    await sleep(200);
+    expect(reads).toHaveLength(64);
+  });
+
+  test("the page and its small files still load at once", async () => {
+    const { base, flood, load } = await attacked();
+    await flood(base, 24, 50);
+    expect(await load(`${base}/`)).toBe(Buffer.byteLength(PAGE + TAG));
+    expect(await load(`${base}/small.txt`)).toBe(5);
+  });
+
+  test("another link still loads at once", async () => {
+    const { base, publish, flood, load } = await attacked();
+    const other = await publish([html("index.html", PAGE)]);
+    await flood(base, 24, 50);
+    expect(await load(`${other.base}/`)).toBe(Buffer.byteLength(PAGE + TAG));
+  });
+
+  test("a waiting request is answered when a place is free, the newest one first", async () => {
+    const { base, flood, load, unread, reads } = await attacked();
+    const [first] = await flood(base, 24);
+    await unread(`${base}/third.bin`);
+    await sleep(100);
+    const other = load(`${base}/other.bin`);
+    await sleep(100);
+    expect(reads).toHaveLength(24);
+
+    first.destroy();
+    expect(await other).toBe(OTHER.data.length);
+    await vi.waitFor(() => expect(reads.slice(24)).toEqual(["other.bin", "third.bin"]));
+  });
+
+  test("a waiting request whose client leaves gives up its place", async () => {
+    const { base, flood, unread, load, reads } = await attacked();
+    const [first] = await flood(base, 24);
+    const waiting = await Promise.all(Array.from({ length: 5 }, () => unread(`${base}/large.bin`)));
+    await sleep(100);
+    for (const socket of waiting) socket.destroy();
+    await sleep(100);
+    first.destroy();
+    expect(await load(`${base}/other.bin`)).toBe(OTHER.data.length);
+    expect(reads.slice(24)).toEqual(["other.bin"]);
+  });
+
+  test("a body without progress is closed, which gives its place back", async () => {
+    const { base, flood, load } = await attacked(300);
+    const [first] = await flood(base, 24);
+    expect(await load(`${base}/other.bin`)).toBe(OTHER.data.length);
+    // The others end within the same moment.
+    await sleep(300);
+    first.resume();
+    await vi.waitFor(() => expect(first.destroyed).toBe(true));
+    expect(first.bytesRead).toBeLessThan(LARGE.data.length);
+  });
+
+  test("a slow client that keeps reading gets the whole file", async () => {
+    const { base, unread } = await attacked(300);
+    const socket = await unread(`${base}/large.bin`);
+    const start = Date.now();
+    let size = 0;
+    socket.on("data", (chunk) => {
+      size += chunk.length;
+      socket.pause();
+      setTimeout(() => socket.resume(), 10);
+    });
+    socket.resume();
+    await vi.waitFor(() => expect(size).toBeGreaterThan(LARGE.data.length), { timeout: 20_000 });
+    expect(Date.now() - start).toBeGreaterThan(900);
+  }, 25_000);
+
+  test("waiting in the queue does not count as being idle", async () => {
+    const { base, flood, load, unread, reads } = await attacked(400);
+    await flood(base, 24);
+    const other = load(`${base}/other.bin`);
+    await sleep(100);
+    // Newer than the other one, which waits until these have timed out as well.
+    await Promise.all(Array.from({ length: 24 }, () => unread(`${base}/large.bin`)));
+    expect(await other).toBe(OTHER.data.length);
+    expect(reads.indexOf("other.bin")).toBe(48);
+  });
 });
