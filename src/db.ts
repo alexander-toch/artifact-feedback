@@ -34,6 +34,9 @@ export function diskFull(error: unknown): { error: string } {
 export const isDiskFull = (error: unknown): boolean =>
   error instanceof DiskAlmostFull || codeOf(sqliteError(error)) === "SQLITE_FULL";
 
+// A comment whose artifact was deleted while it was on its way.
+export const isArtifactGone = (error: unknown): boolean => codeOf(error) === "P2003";
+
 // The stock adapter has one connection and runs plain queries inside whatever transaction is open on it,
 // so another request's rollback would discard them. Here they wait for the transaction to end.
 class IsolatedSqlite extends PrismaBetterSQLite3 {

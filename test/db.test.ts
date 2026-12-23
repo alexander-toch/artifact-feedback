@@ -124,6 +124,7 @@ test("isDiskFull recognizes a refused upload and SQLite's own error, and no othe
 test("a deleted comment and its author's name leave the database file", async () => {
   const db = await testDb();
   const [{ file }] = await db.$queryRawUnsafe<[{ file: string }]>("PRAGMA database_list");
+  await db.artifact.create({ data: { id: "p", slug: "p", title: "P" } });
   const store = new PrismaStore(db);
   const comment = (n: number, who: string) =>
     store.createFeedback({

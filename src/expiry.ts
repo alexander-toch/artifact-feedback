@@ -69,19 +69,18 @@ export function startExpiry(
     deleteExpired(artifacts, defaultDays, new Date(), stopped.signal).catch((error) =>
       console.error("Expiry run failed", error),
     );
-  const cleanUp = async (what: string, remove: (signal: AbortSignal) => Promise<number>) => {
+  const removeUnused = async () => {
     if (stopped.signal.aborted) return;
     try {
-      const count = await remove(stopped.signal);
-      if (count) console.log(`Removed leftovers: ${count} ${what}`);
+      const count = await artifacts.removeUnusedContent(stopped.signal);
+      if (count) console.log(`Removed leftovers: ${count} unused files`);
     } catch (error) {
-      console.error(`Could not remove leftover ${what}`, error);
+      console.error("Could not remove leftover unused files", error);
     }
   };
   const run = async (first: boolean) => {
     await expire();
-    await cleanUp("comments", (signal) => artifacts.removeOrphanedComments(signal));
-    if (first) await cleanUp("unused files", (signal) => artifacts.removeUnusedContent(signal));
+    if (first) await removeUnused();
     await emptyLogAfterDeletion(db).catch((error) =>
       console.error("Could not empty the write-ahead log", error),
     );

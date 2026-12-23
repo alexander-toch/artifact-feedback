@@ -260,34 +260,6 @@ describe("leftovers", () => {
     expect(await a.removeUnusedContent()).toBe(0);
   });
 
-  test("removes comments whose artifact is gone, and only those", async () => {
-    const { id } = await a.create("Live", [html("live")]);
-    await comment(id);
-    await comment("gone");
-    await comment("gone-too");
-
-    expect(await a.removeOrphanedComments()).toBe(2);
-
-    expect(await rows()).toMatchObject({ comments: 1, replies: 1 });
-    expect(await db.sitepingFeedback.findFirst({ select: { projectName: true } })).toEqual({
-      projectName: id,
-    });
-    expect(await a.removeOrphanedComments()).toBe(0);
-  });
-
-  test("keeps the comments of an artifact created during the search", async () => {
-    const groupBy = db.sitepingFeedback.groupBy.bind(db.sitepingFeedback) as (
-      args: unknown,
-    ) => Promise<never>;
-    vi.spyOn(db.sitepingFeedback, "groupBy").mockImplementationOnce((async (args: unknown) => {
-      const found = await groupBy(args);
-      await comment((await a.create("New", [html("new")])).id);
-      return found;
-    }) as never);
-    expect(await a.removeOrphanedComments()).toBe(0);
-    expect(await rows()).toMatchObject({ comments: 1 });
-  });
-
   test("leaves an upload in progress alone", async () => {
     const data = new Uint8Array(4 * CHUNK_BYTES).fill(7);
     const created = a.create("Big", [{ ...html("small"), path: "a.html" }, html(data)]);
@@ -352,23 +324,18 @@ describe("startExpiry", () => {
   test("deletes and cleans up after the delay, not at the start", async () => {
     await idle(31);
     await db.blob.create({ data: { hash: "left", size: 1 } });
-    await comment("gone");
 
     const stop = startExpiry(a, db, 30, 300);
     await vi.waitFor(() => expect(log).toHaveBeenCalled());
-    expect(await rows()).toMatchObject({ artifacts: 1, blobs: 2, comments: 1 });
-    await vi.waitFor(
-      async () => expect(await rows()).toMatchObject({ artifacts: 0, blobs: 0, comments: 0 }),
-      {
-        timeout: 3000,
-      },
-    );
+    expect(await rows()).toMatchObject({ artifacts: 1, blobs: 2 });
+    await vi.waitFor(async () => expect(await rows()).toMatchObject({ artifacts: 0, blobs: 0 }), {
+      timeout: 3000,
+    });
     await stop();
 
     expect(lines()).toEqual([
       expect.stringMatching(/^Expiry is on \(30 days\)\. 1 artifact is due /),
       expect.stringMatching(/^Deleted artifact /),
-      "Removed leftovers: 1 comments",
     ]);
   });
 
@@ -376,7 +343,6 @@ describe("startExpiry", () => {
     fakeTimers();
     const list = vi.spyOn(a, "list").mockResolvedValue([]);
     const content = vi.spyOn(a, "removeUnusedContent").mockResolvedValue(0);
-    const comments = vi.spyOn(a, "removeOrphanedComments").mockResolvedValue(0);
 
     const stop = startExpiry(a, db, 30);
     // Called once at the start, to count what is due.
@@ -393,7 +359,6 @@ describe("startExpiry", () => {
     await vi.advanceTimersByTimeAsync(3 * HOUR);
     expect(list).toHaveBeenCalledTimes(6);
     expect(content).toHaveBeenCalledTimes(1);
-    expect(comments).toHaveBeenCalledTimes(5);
 
     await stop();
     await vi.advanceTimersByTimeAsync(3 * HOUR);
@@ -436,7 +401,6 @@ describe("startExpiry", () => {
       .mockRejectedValueOnce(new Error("locked"))
       .mockResolvedValue([]);
     const content = vi.spyOn(a, "removeUnusedContent").mockResolvedValue(0);
-    vi.spyOn(a, "removeOrphanedComments").mockResolvedValue(0);
 
     const stop = startExpiry(a, db, 30);
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
@@ -450,27 +414,22 @@ describe("startExpiry", () => {
     await stop();
   });
 
-  test("a failed clean-up is logged, and only comments are tried again before the next start", async () => {
+  test("a failed clean-up is logged, and not tried again before the next start", async () => {
     fakeTimers();
     vi.spyOn(a, "list").mockResolvedValue([]);
     const content = vi.spyOn(a, "removeUnusedContent").mockRejectedValue(new Error("locked"));
-    vi.spyOn(a, "removeOrphanedComments").mockRejectedValueOnce(new Error("locked"));
 
     const stop = startExpiry(a, db, 30);
     await vi.advanceTimersByTimeAsync(10 * MINUTE + 3 * HOUR);
 
     expect(content).toHaveBeenCalledTimes(1);
-    expect(errors.mock.calls).toEqual([
-      ["Could not remove leftover comments", expect.any(Error)],
-      ["Could not remove leftover unused files", expect.any(Error)],
-    ]);
+    expect(errors.mock.calls).toEqual([["Could not remove leftover unused files", expect.any(Error)]]);
     await stop();
   });
 
   test("each run ends with emptying the log, also after a failure of that", async () => {
     fakeTimers();
     vi.spyOn(a, "list").mockResolvedValue([]);
-    vi.spyOn(a, "removeOrphanedComments").mockResolvedValue(0);
     const content = vi.spyOn(a, "removeUnusedContent").mockResolvedValue(0);
     const empty = vi.mocked(emptyLogAfterDeletion).mockRejectedValueOnce(new Error("locked"));
     onTestFinished(() => void empty.mockReset());

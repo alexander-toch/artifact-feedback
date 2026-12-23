@@ -12,6 +12,7 @@ datasource db {
 model SitepingFeedback {
   id               String               @id @default(cuid())
   projectName      String
+  artifact         Artifact             @relation(fields: [projectName], references: [id], onDelete: Cascade)
   type             String
   message          String
   status           String               @default("open")
@@ -86,6 +87,7 @@ model Artifact {
   lastActivityAt  DateTime  @default(now())
   createdAt       DateTime  @default(now())
   versions        Version[]
+  feedback        SitepingFeedback[]
 }
 
 model Version {

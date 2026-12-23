@@ -218,6 +218,25 @@ test("no grant, a bad or expired grant, a replaced link or a deleted artifact: 4
   expect(await rows()).toMatchObject([{ status: "open" }]);
 });
 
+test("a comment whose artifact is deleted while it is on its way gets the same 401", async () => {
+  const { artifacts, artifact, send, rows } = await setup();
+  const a = await artifact();
+  const count = artifacts.countComments.bind(artifacts);
+  vi.spyOn(artifacts, "countComments").mockImplementationOnce(async (id) => {
+    const counted = await count(id);
+    await artifacts.delete(a.slug);
+    return counted;
+  });
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => void vi.restoreAllMocks());
+
+  const res = await send("POST", a.grant(), feedback(a.id));
+  expect(res.status).toBe(401);
+  expect(res.headers.get("access-control-allow-origin")).toBe("null");
+  expect(await res.json()).toEqual(await (await send("POST", a.grant(), feedback(a.id))).json());
+  expect(await rows()).toEqual([]);
+});
+
 test("a grant for A reaches nothing of B", async () => {
   const { artifact, send, get, create, rows } = await setup();
   const a = await artifact();

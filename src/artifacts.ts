@@ -183,19 +183,10 @@ export class Artifacts {
   }
 
   async delete(slug: string): Promise<void> {
-    const artifact = await this.#exclusive(async () => {
-      const found = await this.#db.artifact.findUnique({ where: { slug }, select: { id: true } });
-      if (found) {
-        await this.#db.$transaction([
-          this.#db.sitepingFeedback.deleteMany({ where: { projectName: found.id } }),
-          this.#db.artifact.deleteMany({ where: { id: found.id } }),
-        ]);
-      }
-      return found;
-    });
+    const { count } = await this.#exclusive(() => this.#db.artifact.deleteMany({ where: { slug } }));
     // Also for an unknown slug: a crash may have removed the artifact but not its content.
     await this.removeUnusedContent();
-    if (!artifact) throw new NotFound();
+    if (count === 0) throw new NotFound();
   }
 
   // Checked in the deleting transaction, which no comment or publish can slip into.
@@ -213,7 +204,6 @@ export class Artifacts {
               SELECT c.createdAt FROM SitepingFeedback f JOIN SitepingComment c ON c.feedbackId = f.id
               WHERE f.projectName = ${artifact.id})`;
           if (at && !due({ ...artifact, lastActivityAt: new Date(at) })) return null;
-          await tx.sitepingFeedback.deleteMany({ where: { projectName: artifact.id } });
           await tx.artifact.delete({ where: { id: artifact.id } });
           return artifact;
         },
@@ -254,21 +244,6 @@ export class Artifacts {
         return unused;
       });
     } while (batch.length === CLEANUP_BATCH);
-    return removed;
-  }
-
-  // Comments that were stored while their artifact was being deleted.
-  async removeOrphanedComments(signal?: AbortSignal): Promise<number> {
-    // In this order, or the comments of an artifact created in between would look orphaned.
-    const commented = await this.#db.sitepingFeedback.groupBy({ by: "projectName" });
-    const artifacts = await this.#db.artifact.findMany({ select: { id: true } });
-    const ids = new Set(artifacts.map(({ id }) => id));
-    let removed = 0;
-    for (const { projectName } of commented.filter((each) => !ids.has(each.projectName))) {
-      await yieldToOthers();
-      if (signal?.aborted) break;
-      removed += (await this.#db.sitepingFeedback.deleteMany({ where: { projectName } })).count;
-    }
     return removed;
   }
 

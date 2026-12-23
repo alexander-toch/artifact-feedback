@@ -3,7 +3,7 @@ import { createSitepingHandler } from "@siteping/server";
 import { type Context, Hono } from "hono";
 import { safeAnchor } from "./anchor.ts";
 import type { AppDeps } from "./app.ts";
-import { DiskAlmostFull, diskFull, hasSpaceForComment, isDiskFull } from "./db.ts";
+import { DiskAlmostFull, diskFull, hasSpaceForComment, isArtifactGone, isDiskFull } from "./db.ts";
 import { exclusive } from "./exclusive.ts";
 import { BODY_IDLE_MS, bindings, failWhenIdle, matches, SMALL_BODY_BYTES, whenSentOrClosed } from "./http.ts";
 import { Limiter } from "./limiter.ts";
@@ -127,7 +127,7 @@ export function commentRoutes({ config, db, artifacts, comments, bodyIdleMs = BO
         : { ...feedback, message: `[${feedback.urlPattern}] ${feedback.message}` },
     // SitePing would answer 500; thrown again, it reaches onError below.
     describeError: (error) => {
-      if (isDiskFull(error)) throw error;
+      if (isDiskFull(error) || isArtifactGone(error)) throw error;
       return undefined;
     },
     hooks: {
@@ -164,6 +164,7 @@ export function commentRoutes({ config, db, artifacts, comments, bodyIdleMs = BO
 
   routes.onError((error, c) => {
     if (isDiskFull(error)) return refuse(c.req.raw, 507, diskFull(error).error);
+    if (isArtifactGone(error)) return refuse(c.req.raw, 401, "Unauthorized");
     if (!c.req.raw.signal.aborted) console.error(error);
     return refuse(c.req.raw, 500, "Internal server error");
   });
