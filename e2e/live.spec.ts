@@ -9,6 +9,7 @@ import {
   comment,
   countRequests,
   expect,
+  expectPinOn,
   feedback,
   form,
   formText,
@@ -71,6 +72,26 @@ test("a status and a reply from the team arrive without a reload", async ({ page
   await teamReply(id, "First answer");
   await nextPoll(page, LIST);
   await expect(replies(page)).toHaveText(/First answer/);
+});
+
+test("a comment by another reviewer arrives without a reload", async ({ page, browser }) => {
+  const { url } = await withComment(page);
+  const context = await browser.newContext();
+  try {
+    const other = await context.newPage();
+    await open(other, url, { name: "Robin" });
+    await expect(pins(other)).toHaveAccessibleName(/One$/);
+    await comment(other, region(other, "Team"), "From Robin");
+  } finally {
+    await context.close();
+  }
+  await expect(pins(page)).toHaveCount(1);
+  await nextPoll(page, LIST);
+  await expect(pins(page)).toHaveCount(2);
+  await expectPinOn(page, "From Robin", region(page, "Team"));
+  await openPanel(page);
+  await openThread(page, "From Robin");
+  await expect(thread(page)).toContainText("Robin");
 });
 
 test("a refresh leaves the text and the focus of the reviewer alone", async ({ page }) => {

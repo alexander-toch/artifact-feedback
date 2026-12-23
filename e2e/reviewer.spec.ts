@@ -1,3 +1,4 @@
+import type { Locator } from "@playwright/test";
 import {
   artifact,
   artifactRoot,
@@ -5,10 +6,12 @@ import {
   cards,
   comment,
   expect,
+  expectPinOn,
   feedback,
   form,
   formText,
   giveName,
+  launcher,
   mark,
   nameButton,
   nameDialog,
@@ -21,6 +24,7 @@ import {
   publish,
   region,
   replies,
+  reply,
   replyText,
   SITEPING,
   send,
@@ -28,6 +32,7 @@ import {
   test,
   thread,
   threadIsReady,
+  unlock,
   widget,
   widgetIsThere,
 } from "./helpers.ts";
@@ -57,6 +62,58 @@ test("password: wrong, right, then remembered", async ({ page, noise }) => {
   const other = await publish(html("Dates", section("Dates")), { server: BRANDED });
   await page.goto(other.url);
   await expect(region(page, "Dates")).toBeVisible();
+});
+
+test("behind the password, comments work, in the brand color made dark enough for white text", async ({
+  page,
+}) => {
+  const { slug, url } = await publish(site(1), { server: BRANDED });
+  await unlock(page, url);
+  await mark(page, region(page, "Team"));
+  await giveName(page, "Dana");
+  await formText(page).fill("Too expensive?");
+  const button = form(page).getByRole("button", { name: "Send" });
+  await expect(button).toHaveCSS("color", "rgb(255, 255, 255)");
+  await expect(button).toHaveCSS("background-color", "rgb(128, 115, 0)");
+  await send(page);
+  await expectPinOn(page, "Too expensive", region(page, "Team"));
+  await openPanel(page);
+  await openThread(page, "Too expensive");
+  await reply(page, "And per person?");
+  expect(await feedback(slug, BRANDED)).toMatchObject([
+    { author: "Dana", message: "Too expensive?", replies: [{ author: "Dana", message: "And per person?" }] },
+  ]);
+});
+
+test("a comment can be written with the keyboard alone", async ({ page, browserName }) => {
+  const { slug, url } = await publish(html("Shop", `${section("Bag")}<button>Order</button>`));
+  await open(page, url);
+  const tabTo = async (target: Locator) => {
+    const tab = browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
+    await expect(async () => {
+      await page.keyboard.press(tab);
+      await expect(target).toBeFocused({ timeout: 500 });
+    }).toPass({ intervals: [0] });
+  };
+  await tabTo(artifact(page).getByRole("button", { name: "Order" }));
+  await tabTo(launcher(page));
+  await page.keyboard.press("Enter");
+  await tabTo(artifact(page).getByRole("menuitem", { name: "Create new annotation" }));
+  await page.keyboard.press("Enter");
+  await expect(artifact(page).getByRole("application")).toBeFocused();
+  await page.keyboard.press("Enter");
+  // It opens as soon as the text field has the focus.
+  await tabTo(nameDialog(page).getByRole("textbox"));
+  await page.keyboard.type("Dana");
+  await page.keyboard.press("Enter");
+  await expect(formText(page)).toBeFocused();
+  await page.keyboard.type("Say what happens next");
+  await tabTo(form(page).getByRole("button", { name: "Send" }));
+  await page.keyboard.press("Enter");
+  await expectPinOn(page, "Say what", artifact(page).getByRole("button", { name: "Order" }));
+  expect(await feedback(slug)).toMatchObject([
+    { author: "Dana", message: "Say what happens next", element: { text: "Order" } },
+  ]);
 });
 
 test("a cancelled name is not asked for again in the same form, and the comment comes from a guest", async ({
