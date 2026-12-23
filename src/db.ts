@@ -114,15 +114,21 @@ export async function openDb(dataDir: string): Promise<Db> {
 
 // Throws unless content of this size fits and leaves the reserve, or a fifth of a small volume, free.
 export async function requireSpace(db: Db, contentBytes: number): Promise<void> {
+  if (!(await hasSpace(db, (contentBytes * 4) / 3, 1))) throw new DiskAlmostFull();
+}
+
+// Half the reserve is left for deleting, which needs room as well.
+export const hasSpaceForComment = (db: Pick<Db, "$queryRaw">) => hasSpace(db, 0, 0.5);
+
+async function hasSpace(db: Pick<Db, "$queryRaw">, bytes: number, reserves: number): Promise<boolean> {
   const [{ file, unused }] = await db.$queryRaw<[{ file: string; unused: bigint }]>`
     SELECT file, freelist_count * page_size AS unused
     FROM pragma_database_list, pragma_freelist_count, pragma_page_size WHERE name = 'main'`;
   const { bavail, blocks, bsize } = await statfs(dirname(file));
   // Some network file systems do not tell their size.
-  if (blocks === 0) return;
-  const base64Bytes = (contentBytes * 4) / 3;
+  if (blocks === 0) return true;
   const reserve = Math.min(RESERVE_BYTES, (blocks * bsize) / 5);
-  if (bavail * bsize + Number(unused) < base64Bytes + reserve) throw new DiskAlmostFull();
+  return bavail * bsize + Number(unused) >= bytes + reserve * reserves;
 }
 
 // Migrations in the database that this version does not have.

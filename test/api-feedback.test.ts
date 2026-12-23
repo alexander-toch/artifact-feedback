@@ -1,11 +1,17 @@
+import { statfs } from "node:fs/promises";
 import { PrismaStore } from "@siteping/adapter-prisma";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { createApp } from "../src/app.ts";
 import { Artifacts, type StoredFile } from "../src/artifacts.ts";
 import { loadConfig } from "../src/config.ts";
 import { GRANT_HEADER, MAX_COMMENT, PLACEHOLDER_EMAIL } from "../src/shared.ts";
 import { signGrant } from "../src/tokens.ts";
 import { testDb } from "./helpers.ts";
+
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<typeof import("node:fs/promises")>();
+  return { ...real, statfs: vi.fn(real.statfs) };
+});
 
 const TOKEN = "t".repeat(32);
 const SECRET = "s".repeat(32);
@@ -386,4 +392,29 @@ test("DELETE a reply, then the comment: 204 each; unknown ids: 404", async () =>
     expect(res.status, `${method} ${path}`).toBe(404);
     expect(await res.json()).toEqual({ error: "Not found" });
   }
+});
+
+test("a team reply is refused below half the reserve, and the rest still works", async () => {
+  const { call, artifact } = await setup();
+  const a = await artifact();
+  const { id } = await a.comment();
+  const answer = () => call("POST", `/api/feedback/${id}/replies`, { message: "Done" });
+  const sent = (await (await answer()).json()) as Reply;
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => {
+    log.mockRestore();
+    vi.mocked(statfs).mockReset();
+  });
+  vi.mocked(statfs).mockResolvedValue({ bsize: 1024, blocks: 1e9, bavail: 49 * 1024 } as never);
+
+  const res = await answer();
+  expect(res.status).toBe(507);
+  expect(await res.json()).toEqual({
+    error: "The server's disk is almost full. Delete artifacts or enlarge the volume.",
+  });
+  expect((await a.list()).total).toBe(1);
+  expect((await call("PATCH", `/api/feedback/${id}`, { status: "resolved" })).status).toBe(200);
+  expect((await call("DELETE", `/api/feedback/${id}/replies/${sent.id}`)).status).toBe(204);
+  expect((await call("DELETE", `/api/feedback/${id}`)).status).toBe(204);
+  expect((await call("DELETE", `/api/artifacts/${a.slug}`)).status).toBe(204);
 });

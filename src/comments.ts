@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createSitepingHandler } from "@siteping/server";
 import { type Context, Hono } from "hono";
 import type { AppDeps } from "./app.ts";
-import { diskFull, isDiskFull } from "./db.ts";
+import { DiskAlmostFull, diskFull, hasSpaceForComment, isDiskFull } from "./db.ts";
 import { exclusive } from "./exclusive.ts";
 import { BODY_IDLE_MS, bindings, failWhenIdle, matches, SMALL_BODY_BYTES, whenSentOrClosed } from "./http.ts";
 import { Limiter } from "./limiter.ts";
@@ -81,7 +81,7 @@ async function withTag(request: Request, response: Response): Promise<Response> 
   return new Response(unchanged ? null : body, { status: unchanged ? 304 : 200, headers });
 }
 
-export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_IDLE_MS }: AppDeps): Hono {
+export function commentRoutes({ config, db, artifacts, comments, bodyIdleMs = BODY_IDLE_MS }: AppDeps): Hono {
   const writes = new Limiter(WRITES_PER_MINUTE, 60_000);
   const lists = new Map<string, number>();
   let allLists = 0;
@@ -229,17 +229,20 @@ export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_I
       const { clientId } = value;
       // SitePing refuses any other string itself; Prisma throws on a lone surrogate.
       const refused = typeof clientId === "string" && !CLIENT_ID.test(clientId);
-      if (
-        grant.write &&
-        !refused &&
-        (await artifacts.countComments(grant.artifactId)).reviewers >= MAX_COMMENTS_PER_ARTIFACT &&
-        !(
-          typeof clientId === "string" &&
-          (await artifacts.hasClientId(grant.artifactId, clientId, Object.hasOwn(value, "feedbackId")))
-        )
-      ) {
-        const limit = `This page has reached its limit of ${MAX_COMMENTS_PER_ARTIFACT} comments`;
-        return refuse(c.req.raw, 409, limit);
+      if (grant.write && !refused) {
+        const { reviewers } = await artifacts.countComments(grant.artifactId);
+        const atLimit = reviewers >= MAX_COMMENTS_PER_ARTIFACT;
+        if (
+          (atLimit || !(await hasSpaceForComment(db))) &&
+          !(
+            typeof clientId === "string" &&
+            (await artifacts.hasClientId(grant.artifactId, clientId, Object.hasOwn(value, "feedbackId")))
+          )
+        ) {
+          if (!atLimit) throw new DiskAlmostFull();
+          const limit = `This page has reached its limit of ${MAX_COMMENTS_PER_ARTIFACT} comments`;
+          return refuse(c.req.raw, 409, limit);
+        }
       }
     }
 

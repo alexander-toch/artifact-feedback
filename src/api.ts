@@ -16,7 +16,7 @@ import {
   type ReplyRow,
   type StoredFile,
 } from "./artifacts.ts";
-import { diskFull, isDiskFull } from "./db.ts";
+import { DiskAlmostFull, diskFull, hasSpaceForComment, isDiskFull } from "./db.ts";
 import { exclusive } from "./exclusive.ts";
 import { expiresAt } from "./expiry.ts";
 import { BODY_IDLE_MS, type BodyQueue, bindings, failWhenIdle, SMALL_BODY_BYTES } from "./http.ts";
@@ -196,7 +196,7 @@ const fileName = (title: string) =>
     .replace(/^[.-]+|(?<![.-])[.-]+$/g, "") || "artifact";
 
 export function apiRoutes(
-  { config, artifacts, comments, bodyIdleMs = BODY_IDLE_MS }: AppDeps,
+  { config, db, artifacts, comments, bodyIdleMs = BODY_IDLE_MS }: AppDeps,
   myTurn: BodyQueue,
 ): Hono {
   const api = new Hono();
@@ -355,6 +355,7 @@ export function apiRoutes(
       const error = `This artifact has reached its limit of ${MAX_COMMENTS_PER_ARTIFACT} team replies`;
       return c.json({ error }, 409);
     }
+    if (!(await hasSpaceForComment(db))) throw new DiskAlmostFull();
     const stored = await threads.addComment(id, {
       body: reply.message,
       authorName: reply.author,

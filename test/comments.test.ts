@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { statfs } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { type AddressInfo, connect, Socket } from "node:net";
 import { PassThrough } from "node:stream";
@@ -13,6 +14,11 @@ import { whenSentOrClosed } from "../src/http.ts";
 import { GRANT_HEADER, MAX_COMMENT, MAX_COMMENTS_PER_ARTIFACT, PLACEHOLDER_EMAIL } from "../src/shared.ts";
 import { signGrant } from "../src/tokens.ts";
 import { testDb } from "./helpers.ts";
+
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<typeof import("node:fs/promises")>();
+  return { ...real, statfs: vi.fn(real.statfs) };
+});
 
 const SECRET = "s".repeat(32);
 const PUBLIC_URL = "https://example.com";
@@ -869,6 +875,39 @@ test("a comment on a full disk is a 507 and logged as such", async () => {
   const body = { id, projectName: a.id, status: "resolved" };
   expect((await send("PATCH", a.grant(), body)).status).toBe(200);
   expect((await list(a.id, a.grant())).find((each) => each.id === id)?.status).toBe("resolved");
+});
+
+test("comments and replies are refused below half the reserve, and the rest still works", async () => {
+  const { artifact, send, list } = await setup();
+  const a = await artifact();
+  const first = feedback(a.id);
+  const { id } = (await (await send("POST", a.grant(), first)).json()) as Thread;
+  const answer = reply(a.id, id);
+  await send("POST", a.grant(), answer);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => {
+    log.mockRestore();
+    vi.mocked(statfs).mockReset();
+  });
+  const free = (bavail: number) =>
+    vi.mocked(statfs).mockResolvedValue({ bsize: 1024, blocks: 1e9, bavail: bavail * 1024 } as never);
+
+  free(51);
+  for (const body of [feedback(a.id), reply(a.id, id)])
+    expect((await send("POST", a.grant(), body)).status).toBe(201);
+
+  free(49);
+  for (const body of [feedback(a.id), reply(a.id, id)]) {
+    const res = await send("POST", a.grant(), body);
+    expect(res.status).toBe(507);
+    expect(res.headers.get("access-control-allow-origin")).toBe("null");
+    expect(((await res.json()) as { error: string }).error).toMatch(/^The server's disk is almost full/);
+  }
+  // Repeated after a lost answer, they add nothing.
+  for (const body of [first, answer]) expect((await send("POST", a.grant(), body)).status).toBe(201);
+  const update = { id, projectName: a.id, status: "resolved" };
+  expect((await send("PATCH", a.grant(), update)).status).toBe(200);
+  expect(await list(a.id, a.grant())).toHaveLength(2);
 });
 
 // Over real sockets, because only they know when a response has been sent.
