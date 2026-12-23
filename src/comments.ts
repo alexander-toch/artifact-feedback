@@ -221,8 +221,8 @@ export function commentRoutes({ config, db, artifacts, comments, bodyIdleMs = BO
   routes.on(["POST", "PATCH", "DELETE"], "/", async (c) => {
     const method = c.req.method as "POST" | "PATCH" | "DELETE";
     const grant = await grantOf(c);
-    // Without a grant the body stays unread and SitePing answers 401.
-    if (!grant) return handler[method](c.req.raw);
+    // SitePing would log each one from a foreign origin, and anyone can send them.
+    if (!grant) return refuse(c.req.raw, 401, "Unauthorized");
 
     if (!writes.hit(grant.artifactId)) return tooMany(c.req.raw, writes.retryAfter(grant.artifactId));
 

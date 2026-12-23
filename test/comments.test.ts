@@ -445,6 +445,19 @@ test("creating and replying updates lastActivityAt; listing, resolving and refus
   expect(await active()).toBe(false);
 });
 
+test("a write without a grant from a foreign origin leaves no trace in the log", async () => {
+  const { app } = await setup();
+  const logs = (["log", "warn", "error"] as const).map((kind) => vi.spyOn(console, kind));
+  onTestFinished(() => logs.forEach((log) => log.mockRestore()));
+  const response = await app.request("/api/siteping", {
+    method: "POST",
+    headers: { origin: "https://elsewhere.example", "content-type": "application/json" },
+    body: "{}",
+  });
+  expect(response.status).toBe(401);
+  for (const log of logs) expect(log).not.toHaveBeenCalled();
+});
+
 test("a new reply by a reviewer reopens a closed comment, a repeated one does not", async () => {
   const { db, artifacts, artifact, send, create, rows } = await setup();
   const a = await artifact();
