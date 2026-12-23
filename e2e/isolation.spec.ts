@@ -220,7 +220,9 @@ test.describe("a foreign page inside the frame", () => {
     await expect(artifact(page).getByRole("heading", { name: "Another site" })).toBeVisible();
     await settle(page);
     expect(await answersIn(page)).toEqual([]);
-    expect(await seenIn(page)).toEqual({ referrer: "", name: "", address: "blocked", page: "blocked" });
+    const { name, ...seen } = await seenIn(page);
+    expect(seen).toEqual({ referrer: "", address: "blocked", page: "blocked" });
+    expect(name, "the frame has a random number as its name").toMatch(/^0\.\d+(e-\d+)?$/);
 
     await nameButton(page).click();
     await giveName(page, "Changed");
