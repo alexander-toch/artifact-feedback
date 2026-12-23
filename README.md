@@ -41,6 +41,8 @@ http://localhost:8080/skill.md is the skill that teaches a coding agent all of t
 
 `docker compose down` stops the server and keeps the data. With `-v` it deletes the data too.
 
+When the disk is almost full, publishing is refused with status 507 and a message that says so.
+
 ## Development
 
 You need Node.js 22.18 or newer. The end-to-end tests also need Docker.
