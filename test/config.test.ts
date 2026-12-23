@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -167,4 +167,14 @@ test("reads a logo file into a data URI", () => {
   } finally {
     rmSync(dir, { recursive: true });
   }
+});
+
+test("the README lists every variable, and no other", () => {
+  const read = new Set<string>();
+  const env = new Proxy({}, { get: (_, name) => void read.add(String(name)) });
+  expect(() => loadConfig(env)).toThrow(ConfigError);
+
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  const listed = [...readme.matchAll(/^\| `([A-Z_]+)`/gm)].map(([, name]) => name);
+  expect(listed.sort()).toEqual([...read].sort());
 });
