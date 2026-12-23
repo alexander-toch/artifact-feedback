@@ -23,6 +23,7 @@ import {
   MAX_URL,
   PLACEHOLDER_EMAIL,
   plainText,
+  versionTag,
 } from "./shared.ts";
 import { type Grant, verifyGrant } from "./tokens.ts";
 
@@ -118,7 +119,7 @@ export function commentRoutes({ config, db, artifacts, comments, bodyIdleMs = BO
       ...(await touched(principal, input)),
       authorName: reviewerName(input.authorName),
       authorEmail: PLACEHOLDER_EMAIL,
-      urlPattern: `v${principal.version}`,
+      urlPattern: versionTag(principal.version),
       userAgent: "",
       // The widget sends one; more would only make every list bigger.
       annotations: input.annotations.slice(0, 1).map(safeAnchor),
@@ -133,7 +134,7 @@ export function commentRoutes({ config, db, artifacts, comments, bodyIdleMs = BO
       authorRole: "client",
     }),
     presentFeedback: (feedback, { principal }) =>
-      !feedback.urlPattern || feedback.urlPattern === `v${principal.version}`
+      !feedback.urlPattern || feedback.urlPattern === versionTag(principal.version)
         ? feedback
         : { ...feedback, message: `[${feedback.urlPattern}] ${feedback.message}` },
     // SitePing would answer 500; thrown again, it reaches onError below.

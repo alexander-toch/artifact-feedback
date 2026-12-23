@@ -34,6 +34,7 @@ import {
   MAX_NAME,
   PLACEHOLDER_EMAIL,
   plainText,
+  taggedVersion,
 } from "./shared.ts";
 import { digest } from "./tokens.ts";
 import { findWarnings, packTar, parseUpload } from "./upload.ts";
@@ -189,8 +190,7 @@ function toItem(row: FeedbackRow): FeedbackItem {
     id: row.id,
     status: row.status as FeedbackStatus,
     type: row.type,
-    // The reviewer API stores the version as v3.
-    version: Number(row.urlPattern?.slice(1)),
+    version: taggedVersion(row.urlPattern),
     page: row.url,
     author: row.authorName,
     message: row.message,

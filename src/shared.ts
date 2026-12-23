@@ -29,6 +29,10 @@ export type PageData = {
   write: boolean;
 };
 
+// How a comment's urlPattern holds the version it was made on.
+export const versionTag = (version: number) => `v${version}`;
+export const taggedVersion = (tag: string | null) => Number(tag?.slice(1));
+
 // Control characters take six bytes each in a response and mean nothing in a comment.
 // U+E0000 to U+E007F spell out text that people can't see and agents can read.
 export const plainText = (text: string) =>
