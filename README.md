@@ -43,4 +43,40 @@ http://localhost:8080/skill.md is the skill that teaches a coding agent all of t
 
 ## Development
 
-`npm test` runs the unit tests, and `npm run e2e` builds the image and tests it in Chromium, Firefox and WebKit, which `npx playwright install` downloads once.
+You need Node.js 22.18 or newer. The end-to-end tests also need Docker.
+
+1. Install the dependencies:
+
+   ```bash
+   npm ci
+   ```
+
+2. Start the server at http://localhost:3000. It keeps its data in `./data`:
+
+   ```bash
+   PORT=3000 PUBLIC_URL=http://localhost:3000 \
+     PUBLISH_TOKEN=local-only-publish-token-not-for-deployment \
+     SECRET=local-only-secret-not-for-deployment \
+     npm run dev
+   ```
+
+   It restarts when a file of the server changes. After a change in `src/client`, stop it with Ctrl+C and start it again.
+
+3. Publish the demo as above, with port 3000 instead of 8080.
+
+Before you commit:
+
+```bash
+npm run lint
+npm run typecheck
+npm test
+```
+
+The end-to-end tests build the image and use it in Chromium, Firefox and WebKit. The first command downloads these browsers and is needed only once:
+
+```bash
+npx playwright install
+npm run e2e
+```
+
+`npm run e2e -- --project=firefox live` runs only `e2e/live.spec.ts` in Firefox.
