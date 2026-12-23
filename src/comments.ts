@@ -5,7 +5,15 @@ import { safeAnchor } from "./anchor.ts";
 import type { AppDeps } from "./app.ts";
 import { DiskAlmostFull, diskFull, hasSpaceForComment, isArtifactGone, isDiskFull } from "./db.ts";
 import { exclusive } from "./exclusive.ts";
-import { BODY_IDLE_MS, bindings, failWhenIdle, matches, SMALL_BODY_BYTES, whenSentOrClosed } from "./http.ts";
+import {
+  BODY_IDLE_MS,
+  bindings,
+  failWhenIdle,
+  matches,
+  SMALL_BODY_BYTES,
+  UploadError,
+  whenSentOrClosed,
+} from "./http.ts";
 import { Limiter } from "./limiter.ts";
 import {
   cleanName,
@@ -17,7 +25,6 @@ import {
   plainText,
 } from "./shared.ts";
 import { type Grant, verifyGrant } from "./tokens.ts";
-import { UploadError } from "./upload.ts";
 
 // Unfinished list responses, which are what a client that does not read keeps in memory.
 const MAX_LISTS_PER_ARTIFACT = 4;

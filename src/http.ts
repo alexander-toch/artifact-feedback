@@ -3,7 +3,6 @@ import type { Socket } from "node:net";
 import { finished } from "node:stream";
 import type { HttpBindings } from "@hono/node-server";
 import type { Context } from "hono";
-import { UploadError } from "./upload.ts";
 
 export const BODY_IDLE_MS = 30_000;
 // Bodies sent at once. One that the client does not read keeps about 1 MB in memory.
@@ -11,6 +10,15 @@ const MAX_BODIES = 64;
 const MAX_BODIES_PER_ARTIFACT = 24;
 const LARGE_BODY_BYTES = 1024 * 1024;
 export const SMALL_BODY_BYTES = 64 * 1024;
+
+export class UploadError extends Error {
+  override name = "UploadError";
+  status: 408 | 413 | 415 | 422;
+  constructor(status: 408 | 413 | 415 | 422, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.status = status;
+  }
+}
 
 // Empty when there is no Node server, as with app.request().
 export const bindings = (c: Context) => (c.env ?? {}) as Partial<HttpBindings>;

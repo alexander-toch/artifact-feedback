@@ -6,15 +6,7 @@ import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { createGunzip, createGzip, type Gunzip } from "node:zlib";
 import { extract, pack } from "tar-stream";
 import type { FileInfo, StoredFile } from "./artifacts.ts";
-
-export class UploadError extends Error {
-  override name = "UploadError";
-  status: 408 | 413 | 415 | 422;
-  constructor(status: 408 | 413 | 415 | 422, message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.status = status;
-  }
-}
+import { UploadError } from "./http.ts";
 
 const MAX_FILES = 5000;
 const MAX_ENTRIES = 20_000;

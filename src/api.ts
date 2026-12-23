@@ -19,7 +19,14 @@ import {
 import { DiskAlmostFull, diskFull, hasSpaceForComment, isDiskFull } from "./db.ts";
 import { exclusive } from "./exclusive.ts";
 import { expiresAt } from "./expiry.ts";
-import { BODY_IDLE_MS, type BodyQueue, bindings, failWhenIdle, SMALL_BODY_BYTES } from "./http.ts";
+import {
+  BODY_IDLE_MS,
+  type BodyQueue,
+  bindings,
+  failWhenIdle,
+  SMALL_BODY_BYTES,
+  UploadError,
+} from "./http.ts";
 import {
   cleanName,
   MAX_COMMENT,
@@ -29,7 +36,7 @@ import {
   plainText,
 } from "./shared.ts";
 import { digest } from "./tokens.ts";
-import { findWarnings, packTar, parseUpload, UploadError } from "./upload.ts";
+import { findWarnings, packTar, parseUpload } from "./upload.ts";
 
 type Published = { slug: string; url: string; version: number; warnings: string[] };
 type Listed = {
