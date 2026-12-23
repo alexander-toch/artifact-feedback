@@ -22,8 +22,8 @@ const sources = ["src/client/widget.ts", "src/client/live.ts"];
 
 const usedByWidget = () => {
   const code = sources.map((path) => readFileSync(path, "utf8")).join("\n");
-  const strings = [...code.matchAll(/"([^"\n]+)"|'([^'\n]+)'/g)].map(
-    ([, double, single]) => double ?? single,
+  const strings = [...code.matchAll(/`([^`\n]+)`|"([^"\n]+)"|'([^'\n]+)'/g)].map(
+    ([, template, double, single]) => template?.replace(/="\$\{[^}]*\}"/g, "") ?? double ?? single,
   );
   return strings
     .flatMap((text) => text.split(", "))
@@ -35,6 +35,7 @@ test("every name of SitePing's own that the widget and these tests rely on still
 }) => {
   const names = [...new Set([...usedByWidget(), SITEPING.widget])];
   expect(names.length, "names found in the source").toBeGreaterThan(20);
+  expect(names, "the names in template literals").toContain(".sp-card[data-feedback-id]");
 
   // The widget removes some of them as soon as they appear, so removals are watched too.
   const watch = `<script>
