@@ -105,6 +105,16 @@ dialog.addEventListener("close", () => {
 });
 showName();
 
+// The name was changed in another tab.
+addEventListener("storage", ({ key }) => {
+  const given = storedName();
+  if (key !== NAME_KEY || !given) return;
+  name = given;
+  showName();
+  if (dialog.open) dialog.close("save");
+  else send({ type: "af:name", name });
+});
+
 if (versions) {
   const [long, short] = document.querySelectorAll(".versions span");
   let keyAt = Number.NEGATIVE_INFINITY;
@@ -151,7 +161,8 @@ async function checkLatest(): Promise<void> {
   if (document.hidden) return;
   try {
     const res = await fetch(`${page.url}/latest`);
-    if (res.status === 401 || res.status === 404) return clearInterval(polling);
+    if (res.status === 401) return showExpired();
+    if (res.status === 404) return clearInterval(polling);
     if (!res.ok) return;
     const { version }: { version: number } = await res.json();
     if (version <= page.latest || update.textContent) return;

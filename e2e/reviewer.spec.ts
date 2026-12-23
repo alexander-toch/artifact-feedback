@@ -227,6 +227,28 @@ test("the name works with storage blocked, also on the next page of the artifact
   expect((await feedback(slug)).map(({ author }) => author)).toEqual(["Kim", "Kim"]);
 });
 
+test("a name given or changed in another tab is used here too", async ({ page, context }) => {
+  const { slug, url } = await publish(site(1));
+  await open(page, url);
+  const other = await context.newPage();
+  await open(other, url);
+  await mark(page, region(page, "Team"));
+  await expect(nameDialog(page)).toBeVisible();
+
+  await mark(other, region(other, "Team"));
+  await giveName(other, "Dana");
+  await expect(nameDialog(page)).toBeHidden();
+  await expect(nameButton(page)).toHaveText("Dana");
+  await formText(page).fill("One");
+  await send(page);
+
+  await nameButton(other).click();
+  await giveName(other, "Dana W");
+  await expect(nameButton(page)).toHaveText("Dana W");
+  await comment(page, region(page, "Start"), "Two");
+  expect((await feedback(slug)).map(({ author }) => author)).toEqual(["Dana", "Dana W"]);
+});
+
 test("nothing leaves the deployment for a self-contained artifact", async ({ page }) => {
   const failed: string[] = [];
   page.on("response", (response) => {

@@ -259,5 +259,7 @@ for (const status of [401, 404]) {
     const requests = countRequests(page, LATEST);
     await passTime(page, 190);
     expect(requests.count).toBe(0);
+    // After a 404 it depends on whether the widget has asked for its comments since.
+    if (status === 401) await expect(page.getByRole("status")).toHaveText(/^This page has expired\./);
   });
 }
