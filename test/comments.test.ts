@@ -445,6 +445,17 @@ test("creating and replying updates lastActivityAt; listing, resolving and refus
   expect(await active()).toBe(false);
 });
 
+test("a reply whose comment is deleted while it is on its way does not look like an expired page", async () => {
+  const { db, artifact, send, create } = await setup();
+  const a = await artifact();
+  const { id } = await create(a.id, a.grant());
+  await db.$executeRawUnsafe(`CREATE TRIGGER gone BEFORE INSERT ON SitepingComment
+    BEGIN DELETE FROM SitepingFeedback WHERE id = NEW.feedbackId; END`);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => log.mockRestore());
+  expect((await send("POST", a.grant(), reply(a.id, id))).status).toBe(500);
+});
+
 test("a write without a grant from a foreign origin leaves no trace in the log", async () => {
   const { app } = await setup();
   const logs = (["log", "warn", "error"] as const).map((kind) => vi.spyOn(console, kind));

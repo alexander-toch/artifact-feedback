@@ -109,7 +109,7 @@ An artifact's scripts have its grant, because it is in their address. They could
 
 ## Upgrades and going back
 
-Migrations run before the server starts, and `/healthz` answers only after them. If one fails, the server stays off, and the message says how to continue. Before an update, make a [backup](../README.md#backup) and stop the old instance. The new one doesn't start next to it.
+Migrations run before the server starts, and `/healthz` answers only after them. If one fails or is interrupted, the server stays off, also with the older image, and the message says how to continue. After an interrupted `feedback_artifact` there is nothing to undo by hand. Before an update, make a [backup](../README.md#backup) and stop the old instance. The new one doesn't start next to it.
 
 An older image also starts on a newer database. It logs a warning with the migrations it doesn't know. That works only as long as migrations don't take away what the previous release uses, so write them that way: add columns with a default, as `blob_complete` does, and remove old ones a release later. A migration that rebuilds a table does it in one transaction, as `feedback_artifact` does, so a failure leaves the old table as it was.
 

@@ -126,6 +126,7 @@ The image also sets `NODE_OPTIONS=--max-old-space-size=256`, the heap for a cont
 Everything is in `/data/artifacts.db`. Copying that file while the server runs can give you a broken copy, so let SQLite write one. The volume needs room for it:
 
 ```bash
+docker compose exec server rm -f /data/backup.db
 docker compose exec server node --no-warnings -e \
   "new (require('node:sqlite').DatabaseSync)('/data/artifacts.db').exec(\"VACUUM INTO '/data/backup.db'\")"
 docker compose cp server:/data/backup.db backup.db
