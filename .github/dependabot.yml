@@ -8,7 +8,11 @@ updates:
       default-days: 7
       semver-major-days: 30
     groups:
-      # Pinned exactly, so each gets a pull request of its own.
+      # Each of these belongs together and needs the same version, or is tested as a whole.
+      prisma:
+        patterns: [prisma, "@prisma/*"]
+      siteping:
+        patterns: ["@siteping/*"]
       minor-and-patch:
         applies-to: version-updates
         update-types: [minor, patch]

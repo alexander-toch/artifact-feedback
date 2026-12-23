@@ -26,10 +26,10 @@ GitHub Actions workflows may only use actions by GitHub and `docker/*`, pinned b
 
 ## Upgrading pinned dependencies
 
-Dependabot gives each of these its own pull request, outside the grouped updates. A daily job merges Dependabot pull requests that pass all checks, so a test is what stops a bad upgrade.
+Dependabot gives each of these entries its own pull request, outside the update of everything else. A daily job merges Dependabot pull requests that pass all checks, so a test is what stops a bad upgrade.
 
 - **`@siteping/*`:** before 1.0, and the widget code relies on its class names and internals. `npm test` runs SitePing's test suite for its store, and `e2e/siteping.spec.ts` finds renamed elements. Run the other end-to-end tests too.
-- **`prisma` and `@prisma/*`:** SitePing tests its database adapter with Prisma 6, so no Prisma 7 or newer for now. Give all three the same version. Run `npm test`, which includes the migrations, and the end-to-end tests.
+- **`prisma` and `@prisma/*`:** SitePing tests its database adapter with Prisma 6, so no Prisma 7 or newer for now. All three need the same version. Run `npm test`, which includes the migrations, and the end-to-end tests.
 - **`tar-stream`:** `src/upload.ts` patches its internals to limit PAX headers. Read what changed in it, then run `test/upload.test.ts`.
 - **`@hono/node-server`:** the memory limits for slow or vanished clients depend on how it handles requests and responses. Run `npm test`, which uses real connections, and the end-to-end tests.
 

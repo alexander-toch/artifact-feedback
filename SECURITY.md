@@ -34,3 +34,4 @@ These are known, so they need no report unless they lead further than described.
 - An artifact's own scripts can read that artifact's comments and send them elsewhere. They can also write comments there, as a reviewer can.
 - Artifacts may load content from other hosts, which then see each visit. A script loaded this way is one of the artifact's own scripts.
 - Someone with links to several artifacts can slow down comment lists for a short time.
+- Someone with a link can use up that artifact's 1000 comments, or lock its password form for 10 minutes with wrong passwords. Reviewers who are already in are not affected by the lock. The maintainer of a deployment can delete comments and replace the link.
