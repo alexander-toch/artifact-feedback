@@ -12,7 +12,7 @@ export const PLAIN = `http://localhost:${process.env.E2E_PLAIN_PORT}`;
 // Has a password, a logo and a bright accent color.
 export const BRANDED = `http://localhost:${process.env.E2E_BRANDED_PORT}`;
 export const PASSWORD = "open-sesame";
-const TOKEN = "local-only-publish-token-not-for-deployment";
+export const TOKEN = "local-only-publish-token-not-for-deployment";
 export const SECRET = "local-only-secret-not-for-deployment";
 
 // The only names of SitePing's own that the tests use. Everything else is found by role and text.

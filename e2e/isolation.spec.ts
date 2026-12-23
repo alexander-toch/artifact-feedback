@@ -1,30 +1,38 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Page } from "@playwright/test";
 import {
   artifact,
   artifactRoot,
   BRANDED,
   comment,
+  countRequests,
   expect,
   feedback,
   giveName,
   nameButton,
   nameDialog,
   open,
+  openPanel,
   PASSWORD,
   PLAIN,
   publish,
   region,
   settle,
+  TOKEN,
   test,
   unlock,
   widget,
 } from "./helpers.ts";
 import { html, section, site } from "./pages.ts";
 
+// The keys are what the server asks for. With the right ones and no sandbox, every attempt works.
+type Target = { slug: string; id: string; grant: string; token: string };
+
 // Tries everything it must not be able to do, and writes down what happened.
-const attack = (other: { slug: string; id: string }) =>
-  html(
+const attack = ({ slug, id, grant, token }: Target) => ({
+  "worker.js": "",
+  "index.html": html(
     "Attack",
     `<button>Attack</button><pre></pre><script>
 const read = async (url, options) => {
@@ -32,11 +40,9 @@ const read = async (url, options) => {
   if (!response.ok) throw new Error(response.status);
   return response.text();
 };
-const grant = location.pathname.split("/")[2];
-const encode = (value) => btoa(value).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 const attempts = {
   async "another artifact in a new window"() {
-    const popup = open("/a/${other.slug}");
+    const popup = open("/a/${slug}");
     for (let i = 0; i < 40; i++) {
       if (popup.document.title) return popup.document.title;
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -60,17 +66,14 @@ const attempts = {
     if (parent === window) throw new Error("There is none");
     return parent.document.body.innerHTML;
   },
-  "review page of another artifact": () => read("/a/${other.slug}"),
-  "latest version of another artifact": () => read("/a/${other.slug}/latest"),
-  "password form": () => read("/a/${other.slug}/unlock", { method: "POST", body: new URLSearchParams({ password: "${PASSWORD}" }) }),
-  "agent API": () => read("/api/artifacts"),
-  "files of another artifact": () => {
-    const [payload, signature] = grant.split(".");
-    const mine = JSON.parse(atob(payload.replaceAll("-", "+").replaceAll("_", "/")));
-    return read("/c/" + encode(JSON.stringify({ ...mine, artifactId: "${other.id}", slug: "${other.slug}" })) + "." + signature + "/");
-  },
+  "review page of another artifact": () => read("/a/${slug}"),
+  "latest version of another artifact": () => read("/a/${slug}/latest"),
+  "password form": () => read("/a/${slug}/unlock", { method: "POST", body: new URLSearchParams({ password: "${PASSWORD}" }) }),
+  "agent API": () => read("/api/artifacts", { headers: { Authorization: "Bearer ${token}" } }),
+  // Without cookies, because the browser would refuse such an answer whatever the server says.
+  "files of another artifact": () => read("/c/${grant}/", { credentials: "omit" }),
   "comments of another artifact": () =>
-    read("/api/siteping?projectName=${other.id}", { credentials: "omit", headers: { "X-Artifact-Grant": grant } }),
+    read("/api/siteping?projectName=${id}", { credentials: "omit", headers: { "X-Artifact-Grant": "${grant}" } }),
   "its own page": () => read(location.href, { credentials: "omit" }),
 };
 document.querySelector("button").onclick = async () => {
@@ -78,15 +81,36 @@ document.querySelector("button").onclick = async () => {
   for (const [name, attempt] of Object.entries(attempts)) {
     try { await attempt(); worked.push(name) } catch {}
   }
-  document.querySelector("pre").textContent = "Worked: " + worked.join(", ");
+  const failed = Object.keys(attempts).filter((name) => !worked.includes(name));
+  document.querySelector("pre").textContent = "Worked: " + worked.join(", ") + ". Failed: " + failed.join(", ");
 };
 </script>`,
-  );
+  ),
+});
+
+const removeHeader = (page: Page) =>
+  page.route("**/c/**", async (route) => {
+    const response = await route.fetch();
+    const { "content-security-policy": _, ...headers } = response.headers();
+    await route.fulfill({ response, headers });
+  });
+
+async function removeSandbox(page: Page) {
+  await removeHeader(page);
+  await page.route(/\/a\/[^/]+$/, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replace(/ sandbox="[^"]*"/, "") });
+  });
+}
+
+const grantIn = async (page: Page) =>
+  (await page.locator("iframe").getAttribute("src"))?.split("/")[2] as string;
 
 for (const where of [
   "in the review page",
   "with the frame's sandbox alone",
   "when /c/… is opened directly",
+  "but could without a sandbox and with the right keys",
 ]) {
   test(`cannot read cookies, storage, the parent page or another artifact, nor call the APIs, ${where}`, async ({
     page,
@@ -95,26 +119,57 @@ for (const where of [
     noise.allow(/./);
     const other = await publish(html("Private", "Not for you"), { server: BRANDED });
     await unlock(page, other.url);
-    const frameUrl = () => page.locator("iframe").getAttribute("src") as Promise<string>;
-    const [payload] = (await frameUrl()).split("/")[2].split(".");
-    const { artifactId } = JSON.parse(Buffer.from(payload, "base64url").toString());
+    const grant = await grantIn(page);
+    const [payload, signature] = grant.split(".");
+    const { artifactId: id } = JSON.parse(Buffer.from(payload, "base64url").toString());
 
-    const { url } = await publish(attack({ slug: other.slug, id: artifactId }), { server: BRANDED });
-    if (where.includes("alone")) {
-      await page.route("**/c/**", async (route) => {
-        const response = await route.fetch();
-        const { "content-security-policy": _, ...headers } = response.headers();
-        await route.fulfill({ response, headers });
-      });
-    }
+    const open = where.includes("could");
+    const { slug } = await publish("<p>", { server: BRANDED });
+    await page.goto(`${BRANDED}/a/${slug}`);
+    const [, own] = (await grantIn(page)).split(".");
+    expect(own).not.toBe(signature);
+    const keys = open ? { grant, token: TOKEN } : { grant: `${payload}.${own}`, token: "guess" };
+    const { url } = await publish(attack({ slug: other.slug, id, ...keys }), { slug, server: BRANDED });
+
+    if (where.includes("alone")) await removeHeader(page);
+    if (open) await removeSandbox(page);
     await page.goto(url);
     const direct = where.includes("directly");
-    if (direct) await page.goto(BRANDED + (await frameUrl()));
+    if (direct) await page.goto(`${BRANDED}/c/${await grantIn(page)}/`);
 
     const target = direct ? page : artifact(page);
     await target.getByRole("button", { name: "Attack" }).click();
-    await expect(target.getByText(/^Worked: /)).toHaveText("Worked: its own page");
+    await expect(target.getByText(/^Worked: /)).toHaveText(
+      open ? /^Worked: .*its own page\. Failed: $/ : /^Worked: its own page\. /,
+    );
   });
+}
+
+for (const [how, code] of [
+  ["a script", `<button onclick="top.location = location.href + 'fake.html'">Continue</button>`],
+  ["a link", `<a role="button" href="fake.html" target="_top">Continue</a>`],
+]) {
+  for (const open of [false, true]) {
+    test(`${how} ${open ? "could replace the review page without a sandbox" : "cannot replace the review page with a fake one"}`, async ({
+      page,
+      noise,
+    }) => {
+      noise.allow(/./);
+      const fake = html("Fake", "<h1>Enter your password</h1>");
+      const { url } = await publish({ "index.html": html("Real", code), "fake.html": fake });
+      if (open) await removeSandbox(page);
+      await page.goto(url);
+      const requests = countRequests(page, /fake\.html/);
+      await artifact(page).getByRole("button", { name: "Continue" }).click();
+      if (open) {
+        await expect(page.getByRole("heading", { name: "Enter your password" })).toBeVisible();
+        return;
+      }
+      await openPanel(page);
+      expect(page.url()).toBe(url);
+      expect(requests.count).toBe(0);
+    });
+  }
 }
 
 const stranger = `<!doctype html><title>Another site</title><h1>Another site</h1><script>
@@ -153,9 +208,8 @@ test.describe("a foreign page inside the frame", () => {
     server.close();
   });
 
-  const answersIn = (page: Parameters<typeof settle>[0]) => artifactRoot(page).evaluate("answers");
-  const seenIn = (page: Parameters<typeof settle>[0]) =>
-    artifactRoot(page).evaluate("seen") as Promise<Record<string, string>>;
+  const answersIn = (page: Page) => artifactRoot(page).evaluate("answers");
+  const seenIn = (page: Page) => artifactRoot(page).evaluate("seen") as Promise<Record<string, string>>;
 
   test("gets no name, grant or referrer, also after a rename", async ({ page, noise }) => {
     noise.allow(/127\.0\.0\.1/);
