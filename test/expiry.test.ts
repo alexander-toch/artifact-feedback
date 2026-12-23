@@ -1,11 +1,16 @@
 import { buffer } from "node:stream/consumers";
 import { setImmediate } from "node:timers/promises";
 import { PrismaStore } from "@siteping/adapter-prisma";
-import { beforeEach, describe, expect, type MockInstance, test, vi } from "vitest";
+import { beforeEach, describe, expect, type MockInstance, onTestFinished, test, vi } from "vitest";
 import { Artifacts, CHUNK_BYTES, type StoredFile } from "../src/artifacts.ts";
-import type { Db } from "../src/db.ts";
+import { type Db, emptyLogAfterDeletion } from "../src/db.ts";
 import { deleteExpired, expiresAt, startExpiry } from "../src/expiry.ts";
 import { testDb } from "./helpers.ts";
+
+vi.mock("../src/db.ts", async (original) => {
+  const real = await original<typeof import("../src/db.ts")>();
+  return { ...real, emptyLogAfterDeletion: vi.fn(real.emptyLogAfterDeletion) };
+});
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -347,7 +352,7 @@ describe("startExpiry", () => {
     await db.blob.create({ data: { hash: "left", size: 1 } });
     await comment("gone");
 
-    const stop = startExpiry(a, 30, 300);
+    const stop = startExpiry(a, db, 30, 300);
     await vi.waitFor(() => expect(log).toHaveBeenCalled());
     expect(await rows()).toMatchObject({ artifacts: 1, blobs: 2, comments: 1 });
     await vi.waitFor(
@@ -371,7 +376,7 @@ describe("startExpiry", () => {
     const content = vi.spyOn(a, "removeUnusedContent").mockResolvedValue(0);
     const comments = vi.spyOn(a, "removeOrphanedComments").mockResolvedValue(0);
 
-    const stop = startExpiry(a, 30);
+    const stop = startExpiry(a, db, 30);
     // Called once at the start, to count what is due.
     await vi.advanceTimersByTimeAsync(10 * MINUTE - 1);
     expect(list).toHaveBeenCalledTimes(1);
@@ -396,7 +401,7 @@ describe("startExpiry", () => {
   test("stopping before the first run cancels it", async () => {
     fakeTimers();
     const content = vi.spyOn(a, "removeUnusedContent");
-    await startExpiry(a, 30)();
+    await startExpiry(a, db, 30)();
     await vi.advanceTimersByTimeAsync(3 * HOUR);
     expect(content).not.toHaveBeenCalled();
   });
@@ -407,17 +412,17 @@ describe("startExpiry", () => {
     [30, [1], "Expiry is on (30 days). No artifacts are due."],
   ])("with %i days and artifacts idle for %j it says so", async (days, idleDays, line) => {
     for (const each of idleDays) await idle(each);
-    await startExpiry(a, days)();
+    await startExpiry(a, db, days)();
     expect(lines()).toEqual([line]);
   });
 
   test("with expiry off it counts artifacts with their own limit, and else says nothing", async () => {
     await idle(3650);
-    await startExpiry(a, undefined)();
+    await startExpiry(a, db, undefined)();
     expect(lines()).toEqual([]);
 
     await idle(8, 7);
-    await startExpiry(a, undefined)();
+    await startExpiry(a, db, undefined)();
     expect(lines()).toEqual(["1 artifact is due and will be deleted in 10 minutes."]);
   });
 
@@ -431,7 +436,7 @@ describe("startExpiry", () => {
     const content = vi.spyOn(a, "removeUnusedContent").mockResolvedValue(0);
     vi.spyOn(a, "removeOrphanedComments").mockResolvedValue(0);
 
-    const stop = startExpiry(a, 30);
+    const stop = startExpiry(a, db, 30);
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
     expect(errors.mock.calls.map(([line]) => line)).toEqual([
       "Could not count expired artifacts",
@@ -449,7 +454,7 @@ describe("startExpiry", () => {
     const content = vi.spyOn(a, "removeUnusedContent").mockRejectedValue(new Error("locked"));
     vi.spyOn(a, "removeOrphanedComments").mockRejectedValueOnce(new Error("locked"));
 
-    const stop = startExpiry(a, 30);
+    const stop = startExpiry(a, db, 30);
     await vi.advanceTimersByTimeAsync(10 * MINUTE + 3 * HOUR);
 
     expect(content).toHaveBeenCalledTimes(1);
@@ -457,6 +462,24 @@ describe("startExpiry", () => {
       ["Could not remove leftover comments", expect.any(Error)],
       ["Could not remove leftover unused files", expect.any(Error)],
     ]);
+    await stop();
+  });
+
+  test("each run ends with emptying the log, also after a failure of that", async () => {
+    fakeTimers();
+    vi.spyOn(a, "list").mockResolvedValue([]);
+    vi.spyOn(a, "removeOrphanedComments").mockResolvedValue(0);
+    const content = vi.spyOn(a, "removeUnusedContent").mockResolvedValue(0);
+    const empty = vi.mocked(emptyLogAfterDeletion).mockRejectedValueOnce(new Error("locked"));
+    onTestFinished(() => void empty.mockReset());
+
+    const stop = startExpiry(a, db, 30);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    expect(empty).toHaveBeenCalledExactlyOnceWith(db);
+    expect(empty).toHaveBeenCalledAfter(content);
+    expect(errors.mock.calls).toEqual([["Could not empty the write-ahead log", expect.any(Error)]]);
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(empty).toHaveBeenCalledTimes(2);
     await stop();
   });
 
@@ -469,7 +492,7 @@ describe("startExpiry", () => {
         (signal) => new Promise((resolve) => signal?.addEventListener("abort", () => resolve(0))),
       );
 
-    const stop = startExpiry(a, 30);
+    const stop = startExpiry(a, db, 30);
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
     expect(content).toHaveBeenCalledTimes(1);
     await stop();
@@ -484,7 +507,7 @@ describe("startExpiry", () => {
       .mockImplementation(() => new Promise((resolve) => (finish = () => resolve([]))));
     const content = vi.spyOn(a, "removeUnusedContent");
 
-    const stop = startExpiry(a, 30);
+    const stop = startExpiry(a, db, 30);
     await vi.advanceTimersByTimeAsync(3 * HOUR);
     expect(list).toHaveBeenCalledTimes(2);
 

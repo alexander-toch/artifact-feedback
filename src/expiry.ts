@@ -1,4 +1,5 @@
 import { type Artifacts, yieldToOthers } from "./artifacts.ts";
+import { type Db, emptyLogAfterDeletion } from "./db.ts";
 
 export type Expirable = { expireAfterDays: number | null; lastActivityAt: Date };
 
@@ -57,6 +58,7 @@ async function announce(artifacts: Artifacts, defaultDays: number | undefined, i
 // waits for a running step.
 export function startExpiry(
   artifacts: Artifacts,
+  db: Db,
   defaultDays: number | undefined,
   firstRunMs = FIRST_RUN_MS,
 ): () => Promise<void> {
@@ -76,9 +78,13 @@ export function startExpiry(
       console.error(`Could not remove leftover ${what}`, error);
     }
   };
-  const hourlyRun = async () => {
+  const run = async (first: boolean) => {
     await expire();
     await cleanUp("comments", (signal) => artifacts.removeOrphanedComments(signal));
+    if (first) await cleanUp("unused files", (signal) => artifacts.removeUnusedContent(signal));
+    await emptyLogAfterDeletion(db).catch((error) =>
+      console.error("Could not empty the write-ahead log", error),
+    );
   };
   const start = (step: () => Promise<unknown>) => {
     running ??= step().finally(() => {
@@ -91,11 +97,8 @@ export function startExpiry(
   );
   let hourly: NodeJS.Timeout | undefined;
   const first = setTimeout(() => {
-    start(async () => {
-      await hourlyRun();
-      await cleanUp("unused files", (signal) => artifacts.removeUnusedContent(signal));
-    });
-    hourly = setInterval(() => start(hourlyRun), RUN_EVERY_MS).unref();
+    start(() => run(true));
+    hourly = setInterval(() => start(() => run(false)), RUN_EVERY_MS).unref();
   }, firstRunMs).unref();
   return async () => {
     stopped.abort();

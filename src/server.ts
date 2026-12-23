@@ -28,7 +28,7 @@ let stopExpiry = async () => {};
 
 const server = serve({ fetch: app.fetch, port: config.port }, ({ port }) => {
   console.log(`Listening on port ${port}`);
-  stopExpiry = startExpiry(artifacts, config.expireAfterDays);
+  stopExpiry = startExpiry(artifacts, db, config.expireAfterDays);
 });
 shutdownOnSignal(
   server as Server,
