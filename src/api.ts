@@ -369,6 +369,7 @@ export function apiRoutes(
       return c.json({ error }, 409);
     }
     if (!(await hasSpaceForComment(db))) throw new DiskAlmostFull();
+    await artifacts.touch(artifactId);
     const stored = await threads.addComment(id, {
       body: reply.message,
       authorName: reply.author,
@@ -376,7 +377,6 @@ export function apiRoutes(
       authorRole: "team",
       clientId: randomUUID(),
     });
-    await artifacts.touch(artifactId);
     return c.json(toReply(stored), 201);
   });
 

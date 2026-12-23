@@ -2,7 +2,6 @@ import { createHash, randomBytes } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import { type Db, requireSpace } from "./db.ts";
 import { exclusive } from "./exclusive.ts";
-import type { Expirable } from "./expiry.ts";
 import { type Grant, slugHash } from "./tokens.ts";
 
 export type StoredFile = { path: string; contentType: string; data: Uint8Array };
@@ -189,35 +188,17 @@ export class Artifacts {
     if (count === 0) throw new NotFound();
   }
 
-  // Checked in the deleting transaction, which no comment or publish can slip into.
-  async deleteIf(slug: string, due: (artifact: Expirable) => boolean): Promise<Expirable | null> {
-    const deleted = await this.#exclusive(() =>
-      this.#db.$transaction(
-        async (tx) => {
-          const artifact = await tx.artifact.findUnique({ where: { slug } });
-          if (!artifact || !due(artifact)) return null;
-          // A comment or reply is stored before its touch runs.
-          const [{ at }] = await tx.$queryRaw<[{ at: string | null }]>`
-            SELECT MAX(at) AS at FROM (
-              SELECT createdAt AS at FROM SitepingFeedback WHERE projectName = ${artifact.id}
-              UNION ALL
-              SELECT c.createdAt FROM SitepingFeedback f JOIN SitepingComment c ON c.feedbackId = f.id
-              WHERE f.projectName = ${artifact.id})`;
-          if (at && !due({ ...artifact, lastActivityAt: new Date(at) })) return null;
-          await tx.artifact.delete({ where: { id: artifact.id } });
-          return artifact;
-        },
-        // Many versions of many files take longer than Prisma's 5 seconds.
-        { timeout: 60_000 },
-      ),
+  // A comment, publish or new limit since it was listed changes the row, which then stays.
+  async deleteUnchanged({ id, expireAfterDays, lastActivityAt }: ArtifactSummary): Promise<boolean> {
+    const { count } = await this.#exclusive(() =>
+      this.#db.artifact.deleteMany({ where: { id, expireAfterDays, lastActivityAt } }),
     );
+    if (count === 0) return false;
     // The artifact is gone either way, and the next clean-up removes what stays behind.
-    if (deleted) {
-      await this.removeUnusedContent().catch((error) =>
-        console.error("Could not remove the content of a deleted artifact", error),
-      );
-    }
-    return deleted;
+    await this.removeUnusedContent().catch((error) =>
+      console.error("Could not remove the content of a deleted artifact", error),
+    );
+    return true;
   }
 
   // Also takes what a crash left of an upload. Between two batches it lets uploads in.

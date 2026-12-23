@@ -89,7 +89,11 @@ export function commentRoutes({ config, db, artifacts, comments, bodyIdleMs = BO
   const oneList = exclusive();
   // Requests whose grant was checked, so that SitePing does not check it again.
   const grants = new WeakMap<Request, Grant>();
-  const touch = (_: unknown, { principal }: { principal: Grant }) => artifacts.touch(principal.artifactId);
+  // Before a comment is stored, or the expiry could delete the artifact in between.
+  const touched = async <T>({ write, artifactId }: Grant, input: T): Promise<T> => {
+    if (write) await artifacts.touch(artifactId);
+    return input;
+  };
 
   const handler = createSitepingHandler<Grant>({
     store: comments,
@@ -103,8 +107,8 @@ export function commentRoutes({ config, db, artifacts, comments, bodyIdleMs = BO
       canReadAuthorEmail: () => false,
       canCommentAsTeam: () => false,
     },
-    beforeCreate: (input, { principal }) => ({
-      ...input,
+    beforeCreate: async (input, { principal }) => ({
+      ...(await touched(principal, input)),
       authorName: reviewerName(input.authorName),
       authorEmail: PLACEHOLDER_EMAIL,
       urlPattern: `v${principal.version}`,
@@ -115,8 +119,8 @@ export function commentRoutes({ config, db, artifacts, comments, bodyIdleMs = BO
       screenshotRegion: null,
       diagnostics: null,
     }),
-    beforeComment: (input) => ({
-      ...input,
+    beforeComment: async (input, { principal }) => ({
+      ...(await touched(principal, input)),
       authorName: reviewerName(input.authorName),
       authorEmail: PLACEHOLDER_EMAIL,
       authorRole: "client",
@@ -130,14 +134,8 @@ export function commentRoutes({ config, db, artifacts, comments, bodyIdleMs = BO
       if (isDiskFull(error) || isArtifactGone(error)) throw error;
       return undefined;
     },
-    hooks: {
-      onCreated: touch,
-      // Not called for a repeated reply.
-      onCommentCreated: async (reply, { principal }) => {
-        await artifacts.reopen(reply.feedbackId);
-        await artifacts.touch(principal.artifactId);
-      },
-    },
+    // Not called for a repeated reply.
+    hooks: { onCommentCreated: ({ feedbackId }) => artifacts.reopen(feedbackId) },
   });
 
   // The preflight answer carries the CORS headers SitePing puts on every response to this origin.

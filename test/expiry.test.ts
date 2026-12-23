@@ -45,7 +45,7 @@ async function artifact(idle: number, expireAfterDays: number | null = null, tit
   return { id, slug };
 }
 
-async function comment(projectName: string, at = ago(40), repliedAt = at) {
+async function comment(projectName: string) {
   const store = new PrismaStore(db);
   const feedback = await store.createFeedback({
     projectName,
@@ -67,9 +67,6 @@ async function comment(projectName: string, at = ago(40), repliedAt = at) {
     authorEmail: "bob@x.test",
     authorRole: "client",
   });
-  // Stored without the touch that the comment routes run afterwards.
-  await db.sitepingFeedback.update({ where: { id: feedback.id }, data: { createdAt: at } });
-  await db.sitepingComment.updateMany({ where: { feedbackId: feedback.id }, data: { createdAt: repliedAt } });
 }
 
 const slugs = async () => (await a.list()).map((entry) => entry.slug).sort();
@@ -150,39 +147,20 @@ describe("deleteExpired", () => {
     expect(await slugs()).toEqual([slug]);
   });
 
-  test("a comment that arrives after the listing keeps the artifact", async () => {
+  test.each([
+    ["a comment", (id: string) => a.touch(id, NOW)],
+    ["a new limit", (id: string) => db.artifact.update({ where: { id }, data: { expireAfterDays: 0 } })],
+  ])("%s that arrives after the listing keeps the artifact", async (_, change) => {
     const { id, slug } = await artifact(31);
     const list = a.list.bind(a);
     vi.spyOn(a, "list").mockImplementationOnce(async () => {
       const listed = await list();
-      await a.touch(id, NOW);
+      await change(id);
       return listed;
     });
 
     expect(await deleteExpired(a, 30, NOW)).toEqual([]);
     expect(await slugs()).toEqual([slug]);
-  });
-
-  test.each([
-    ["comment", ago(29), ago(40)],
-    ["reply", ago(40), ago(29)],
-  ])("a %s stored before its touch has run keeps the artifact", async (_, commented, replied) => {
-    const { id, slug } = await artifact(31);
-    await comment(id, commented, replied);
-
-    expect(await deleteExpired(a, 30, NOW)).toEqual([]);
-    expect(await slugs()).toEqual([slug]);
-    expect(await rows()).toMatchObject({ comments: 1, replies: 1 });
-  });
-
-  test("comments of another artifact and ones at the cutoff keep nothing", async () => {
-    const old = await artifact(31);
-    const other = await artifact(1);
-    await comment(old.id, ago(30));
-    await comment(other.id, ago(1));
-
-    expect(await deleteExpired(a, 30, NOW)).toEqual([old.slug]);
-    expect(await slugs()).toEqual([other.slug]);
   });
 
   test("a publish that is running when the artifact is due keeps it", async () => {

@@ -421,7 +421,7 @@ test("Origin null and the public URL are allowed, another origin is refused", as
   expect(await rows()).toHaveLength(2);
 });
 
-test("creating and replying updates lastActivityAt; listing, resolving and replays do not", async () => {
+test("creating and replying updates lastActivityAt; listing, resolving and refused comments do not", async () => {
   const { db, artifact, send, list } = await setup();
   const a = await artifact();
   const age = () => db.artifact.updateMany({ data: { lastActivityAt: new Date(0) } });
@@ -440,8 +440,8 @@ test("creating and replying updates lastActivityAt; listing, resolving and repla
   await age();
   await list(a.id, a.grant());
   expect((await send("PATCH", a.grant(), { id, projectName: a.id, status: "resolved" })).status).toBe(200);
-  expect((await send("POST", a.grant(), created)).status).toBe(201);
-  expect((await send("POST", a.grant(), replied)).status).toBe(201);
+  expect((await send("POST", a.grant(1, false), feedback(a.id))).status).toBe(403);
+  expect((await send("POST", a.grant(1, false), reply(a.id, id))).status).toBe(403);
   expect(await active()).toBe(false);
 });
 
@@ -475,6 +475,28 @@ test("a reply leaves a comment that is in progress as it is", async () => {
   await store.updateFeedback(id, { status: "in_progress", resolvedAt: null });
   await send("POST", a.grant(), reply(a.id, id));
   expect(await rows()).toMatchObject([{ status: "in_progress" }]);
+});
+
+test("the artifact counts as active before a comment or reply is stored", async () => {
+  const { db, app, artifact, send, create } = await setup();
+  const a = await artifact();
+  const age = () => db.artifact.updateMany({ data: { lastActivityAt: new Date(0) } });
+  for (const table of ["SitepingFeedback", "SitepingComment"]) {
+    await db.$executeRawUnsafe(`CREATE TRIGGER early_${table} BEFORE INSERT ON ${table}
+      WHEN (SELECT lastActivityAt FROM Artifact) < '2000-01-01' BEGIN SELECT RAISE(ABORT, 'stored too early'); END`);
+  }
+
+  await age();
+  const { id } = await create(a.id, a.grant());
+  await age();
+  expect((await send("POST", a.grant(), reply(a.id, id))).status).toBe(201);
+  await age();
+  const team = await app.request(`/api/feedback/${id}/replies`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${"t".repeat(32)}` },
+    body: JSON.stringify({ message: "Done" }),
+  });
+  expect(team.status).toBe(201);
 });
 
 test("the 61st write within a minute for one artifact: 429", async () => {
