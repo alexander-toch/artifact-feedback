@@ -358,3 +358,20 @@ test("comments that name the library or contain markup are shown as written and 
   expect(await artifactRoot(page).evaluate(() => document.title)).toBe("Plans");
   expect((await feedback(slug)).map(({ message }) => message)).toEqual(texts);
 });
+
+test("a page that writes itself anew from its own HTML gets a widget again", async ({ page }) => {
+  const rewrite = `<script>
+    async function rewrite() {
+      const own = await (await fetch(location.href)).text();
+      document.open();
+      document.write(own);
+      document.close();
+    }
+  </script>`;
+  const { url } = await publish(html("Rewritten", section("Start"), rewrite));
+  await open(page, url, { name: "Dana" });
+  await artifactRoot(page).evaluate("void rewrite()");
+  await expect(region(page, "Start")).toBeVisible();
+  await comment(page, region(page, "Start"), "After the rewrite");
+  await expect(widget(page)).toHaveCount(1);
+});

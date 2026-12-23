@@ -70,13 +70,24 @@ function tidy(root: ShadowRoot, write: boolean): void {
   });
 }
 
+// On the root element, because every copy of this script has variables of its own.
+const STARTED = Symbol.for("artifact-feedback");
+
 // Longer than SitePing waits before it looks again for the place of a pin it did not find.
 const PIN_RETRY_MS = 3200;
 
 function followArtifact(parts: Element[], host: Element): void {
   let frame = 0;
   let retry = 0;
-  new MutationObserver((records) => {
+  const root = document.documentElement;
+  new MutationObserver((records, observer) => {
+    // After document.open() this widget has no listeners left, and the new page brings its own.
+    if (document.documentElement !== root && STARTED in document.documentElement) {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      for (const part of parts) part.remove();
+      return;
+    }
     // An artifact that writes its whole body anew takes the widget with it.
     if (!frame && parts.some((part) => !part.isConnected)) {
       frame = requestAnimationFrame(() => {
@@ -193,13 +204,10 @@ function connect(page: Window): void {
   page.postMessage(hello, location.origin, [port2]);
 }
 
-// On the document, because every copy of this script has variables of its own.
-const STARTED = Symbol.for("artifact-feedback");
-
 try {
   // top and not parent: scripts can overwrite parent, and the review page is always the top window.
-  if (top && top !== window && !(STARTED in document)) {
-    Object.assign(document, { [STARTED]: true });
+  if (top && top !== window && !(STARTED in document.documentElement)) {
+    Object.assign(document.documentElement, { [STARTED]: true });
     connect(top);
   }
 } catch (error) {
