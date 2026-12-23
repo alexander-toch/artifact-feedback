@@ -53,20 +53,19 @@ test("content written by the previous release stays, before and after the migrat
     [hash, "unused"].map((each) => ({ hash: each })),
   );
 
-  // As the previous release writes after a rollback, the second upload being cut short.
+  // As the first release writes after a rollback.
   const later = createHash("sha256").update("later").digest("hex");
   for (const statement of [
     `INSERT INTO BlobChunk (hash, "index", data) VALUES ('${later}', 0, '${btoa("later")}')`,
     `INSERT INTO Blob (hash, size) VALUES ('${later}', 5)`,
     "INSERT INTO Version (artifactId, number) VALUES ('a', 2)",
     `INSERT INTO VersionFile VALUES ('a', 2, 'index.html', 'text/html', '${later}')`,
-    `INSERT INTO BlobChunk (hash, "index", data) VALUES ('interrupted', 0, 'YQ==')`,
   ]) {
     await db.$executeRawUnsafe(statement);
   }
   const [second] = await artifacts.files("a", 2);
   expect(await text(artifacts.read(second))).toBe("later");
-  expect(await artifacts.removeUnusedContent()).toBe(2);
+  expect(await artifacts.removeUnusedContent()).toBe(1);
   expect(await db.blobChunk.count()).toBe(2);
 
   await artifacts.delete("slug");

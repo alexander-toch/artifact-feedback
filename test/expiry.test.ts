@@ -229,10 +229,8 @@ describe("leftovers", () => {
     await a.create("Live", [html("live")]);
     await interrupted("half-uploaded", 2);
     await interrupted("empty", 0);
-    // From the previous release, which writes the row last.
-    await db.blobChunk.create({ data: { hash: "without-row", index: 0, data: "YQ==" } });
 
-    expect(await a.removeUnusedContent()).toBe(3);
+    expect(await a.removeUnusedContent()).toBe(2);
 
     expect(await rows()).toMatchObject({ artifacts: 1, files: 1, blobs: 1, chunks: 1 });
     expect(await a.removeUnusedContent()).toBe(0);

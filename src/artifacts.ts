@@ -208,14 +208,12 @@ export class Artifacts {
     let after = "";
     do {
       batch = await this.#exclusive(async () => {
-        // Only the previous release leaves chunks without a Blob row.
-        const unused = await this.#db.$queryRaw<{ hash: string }[]>`
-          SELECT hash FROM Blob b
-          WHERE hash > ${after} AND NOT EXISTS (SELECT 1 FROM VersionFile WHERE blobHash = b.hash)
-          UNION
-          SELECT hash FROM BlobChunk c
-          WHERE hash > ${after} AND NOT EXISTS (SELECT 1 FROM Blob WHERE hash = c.hash)
-          ORDER BY hash LIMIT ${CLEANUP_BATCH}`;
+        const unused = await this.#db.blob.findMany({
+          where: { hash: { gt: after }, files: { none: {} } },
+          select: { hash: true },
+          orderBy: { hash: "asc" },
+          take: CLEANUP_BATCH,
+        });
         for (const { hash } of unused) {
           await this.#removeContent(hash, signal);
           if (signal?.aborted) return [];
@@ -307,13 +305,14 @@ export class Artifacts {
 
   // Replies by reviewers count together with their comments.
   async countComments(id: string): Promise<{ reviewers: number; team: number }> {
-    const [{ comments, replies, team }] = await this.#db.$queryRaw<
-      [{ comments: bigint; replies: bigint; team: bigint }]
-    >`
-      SELECT (SELECT COUNT(*) FROM SitepingFeedback WHERE projectName = ${id}) AS comments,
-        COUNT(*) AS replies, COUNT(CASE WHEN c.authorRole = 'team' THEN 1 END) AS team
-      FROM SitepingComment c JOIN SitepingFeedback f ON f.id = c.feedbackId WHERE f.projectName = ${id}`;
-    return { reviewers: Number(comments) + Number(replies) - Number(team), team: Number(team) };
+    const replies = (authorRole: string) =>
+      this.#db.sitepingComment.count({ where: { authorRole, feedback: { projectName: id } } });
+    const [comments, client, team] = await Promise.all([
+      this.#db.sitepingFeedback.count({ where: { projectName: id } }),
+      replies("client"),
+      replies("team"),
+    ]);
+    return { reviewers: comments + client, team };
   }
 
   async hasClientId(id: string, clientId: string, reply: boolean): Promise<boolean> {
