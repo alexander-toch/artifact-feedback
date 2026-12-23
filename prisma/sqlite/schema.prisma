@@ -112,9 +112,10 @@ model VersionFile {
 }
 
 model Blob {
-  hash  String        @id
-  size  Int
-  files VersionFile[]
+  hash     String        @id
+  size     Int
+  complete Boolean       @default(true) // false until the last chunk is stored
+  files    VersionFile[]
 }
 
 model BlobChunk {

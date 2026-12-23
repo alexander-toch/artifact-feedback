@@ -35,10 +35,8 @@ export type ReplyRow = { id: string; authorName: string; authorRole: string; bod
 
 export const FEEDBACK_PER_PAGE = 100;
 export const CHUNK_BYTES = 256 * 1024;
-// Prisma cannot split a groupBy over more than 999 values on SQLite.
-const SWEEP_PAGE = 500;
-// The most rows of content that one hold of the lock deletes.
-const SWEEP_BATCH = 16;
+// Unused files whose content is removed per hold of the lock.
+const CLEANUP_BATCH = 16;
 
 export class NotFound extends Error {
   override name = "NotFound";
@@ -78,26 +76,17 @@ const FEEDBACK = {
   createdAt: true,
 };
 const FILE = { path: true, contentType: true, blob: true };
+type FileRow = { path: string; contentType: string; blob: { hash: string; size: number; complete: boolean } };
 
 // SQLite calls are synchronous, so a loop over them blocks every other request unless it yields.
 export const yieldToOthers = () => setImmediate();
 
-const without = (keys: string[], found: string[]) => {
-  const present = new Set(found);
-  return keys.filter((key) => !present.has(key));
-};
-
-const logCleanupFailure = (error: unknown) =>
-  console.error("Could not remove the content of a failed upload", error);
-
 const newSlug = () => randomBytes(16).toString("base64url");
 
-const toFileInfo = (row: { path: string; contentType: string; blob: { hash: string; size: number } }) => ({
-  path: row.path,
-  contentType: row.contentType,
-  hash: row.blob.hash,
-  size: row.blob.size,
-});
+function toFileInfo({ path, contentType, blob: { hash, size, complete } }: FileRow): FileInfo {
+  if (!complete) throw new Error(`Content ${hash} is incomplete`);
+  return { path, contentType, hash, size };
+}
 
 export class Artifacts {
   #db: Db;
@@ -108,19 +97,17 @@ export class Artifacts {
   }
 
   create(title: string, files: StoredFile[]): Promise<{ id: string; slug: string; version: 1 }> {
-    return this.#exclusive(() =>
-      this.#removingOnFailure(async () => {
-        const rows = await this.#store(files);
-        const { id, slug } = await this.#db.artifact.create({
-          data: {
-            slug: newSlug(),
-            title,
-            versions: { create: { number: 1, files: { createMany: { data: rows } } } },
-          },
-        });
-        return { id, slug, version: 1 as const };
-      }),
-    );
+    return this.#storing(async () => {
+      const rows = await this.#store(files);
+      const { id, slug } = await this.#db.artifact.create({
+        data: {
+          slug: newSlug(),
+          title,
+          versions: { create: { number: 1, files: { createMany: { data: rows } } } },
+        },
+      });
+      return { id, slug, version: 1 as const };
+    });
   }
 
   publish(
@@ -128,28 +115,26 @@ export class Artifacts {
     files: StoredFile[],
     opts: { base: number; force: boolean },
   ): Promise<{ version: number }> {
-    return this.#exclusive(async () => {
+    return this.#storing(async () => {
       const id = await this.#id(slug);
       const latest = await this.#latest(id);
       if (!opts.force && opts.base !== latest) throw new Outdated(latest);
 
-      return this.#removingOnFailure(async () => {
-        const rows = await this.#store(files);
-        const version = latest + 1;
-        try {
-          await this.#db.$transaction([
-            this.#db.version.create({
-              data: { artifactId: id, number: version, files: { createMany: { data: rows } } },
-            }),
-            this.#touch(id, new Date()),
-          ]);
-        } catch (error) {
-          const now = await this.#latest(id);
-          if (now > latest) throw new Outdated(now);
-          throw error;
-        }
-        return { version };
-      });
+      const rows = await this.#store(files);
+      const version = latest + 1;
+      try {
+        await this.#db.$transaction([
+          this.#db.version.create({
+            data: { artifactId: id, number: version, files: { createMany: { data: rows } } },
+          }),
+          this.#touch(id, new Date()),
+        ]);
+      } catch (error) {
+        const now = await this.#latest(id);
+        if (now > latest) throw new Outdated(now);
+        throw error;
+      }
+      return { version };
     });
   }
 
@@ -197,25 +182,26 @@ export class Artifacts {
     return next;
   }
 
-  delete(slug: string): Promise<void> {
-    return this.#exclusive(async () => {
-      const artifact = await this.#db.artifact.findUnique({ where: { slug }, select: { id: true } });
-      if (artifact) {
+  async delete(slug: string): Promise<void> {
+    const artifact = await this.#exclusive(async () => {
+      const found = await this.#db.artifact.findUnique({ where: { slug }, select: { id: true } });
+      if (found) {
         await this.#db.$transaction([
-          this.#db.sitepingFeedback.deleteMany({ where: { projectName: artifact.id } }),
-          this.#db.artifact.deleteMany({ where: { id: artifact.id } }),
+          this.#db.sitepingFeedback.deleteMany({ where: { projectName: found.id } }),
+          this.#db.artifact.deleteMany({ where: { id: found.id } }),
         ]);
       }
-      // Also for an unknown slug: a crash may have removed the artifact but not its content.
-      await this.#removeUnusedContent();
-      if (!artifact) throw new NotFound();
+      return found;
     });
+    // Also for an unknown slug: a crash may have removed the artifact but not its content.
+    await this.removeUnusedContent();
+    if (!artifact) throw new NotFound();
   }
 
   // Checked in the deleting transaction, which no comment or publish can slip into.
-  deleteIf(slug: string, due: (artifact: Expirable) => boolean): Promise<Expirable | null> {
-    return this.#exclusive(async () => {
-      const deleted = await this.#db.$transaction(
+  async deleteIf(slug: string, due: (artifact: Expirable) => boolean): Promise<Expirable | null> {
+    const deleted = await this.#exclusive(() =>
+      this.#db.$transaction(
         async (tx) => {
           const artifact = await tx.artifact.findUnique({ where: { slug } });
           if (!artifact || !due(artifact)) return null;
@@ -233,132 +219,57 @@ export class Artifacts {
         },
         // Many versions of many files take longer than Prisma's 5 seconds.
         { timeout: 60_000 },
+      ),
+    );
+    // The artifact is gone either way, and the next clean-up removes what stays behind.
+    if (deleted) {
+      await this.removeUnusedContent().catch((error) =>
+        console.error("Could not remove the content of a deleted artifact", error),
       );
-      // The artifact is gone either way, and the sweep of the next start removes what stays behind.
-      if (deleted) {
-        await this.#removeUnusedContent().catch((error) =>
-          console.error("Could not remove the content of a deleted artifact", error),
-        );
-      }
-      return deleted;
-    });
-  }
-
-  // Removes what a crash left behind. It reads index keys only and deletes in small batches.
-  async sweep(signal?: AbortSignal): Promise<{ content: number; chunks: number; comments: number }> {
-    const content = await this.#sweepKeys(
-      signal,
-      async (after) => {
-        const page = await this.#db.blob.findMany({
-          where: { hash: { gt: after } },
-          select: { hash: true },
-          orderBy: { hash: "asc" },
-          take: SWEEP_PAGE,
-        });
-        return page.map((blob) => blob.hash);
-      },
-      async (hashes) => {
-        const used = await this.#db.versionFile.groupBy({
-          by: "blobHash",
-          where: { blobHash: { in: hashes } },
-        });
-        return without(
-          hashes,
-          used.map((file) => file.blobHash),
-        );
-      },
-      async (hashes) => (await this.#db.blob.deleteMany({ where: { hash: { in: hashes } } })).count,
-    );
-    // After the Blob rows, so that this takes the content of the removed ones too.
-    const chunks = await this.#sweepKeys(
-      signal,
-      async (after) => {
-        const page = await this.#db.blobChunk.groupBy({
-          by: "hash",
-          where: { hash: { gt: after } },
-          orderBy: { hash: "asc" },
-          take: SWEEP_PAGE,
-        });
-        return page.map((chunk) => chunk.hash);
-      },
-      async (hashes) => {
-        const stored = await this.#db.blob.findMany({
-          where: { hash: { in: hashes } },
-          select: { hash: true },
-        });
-        return without(
-          hashes,
-          stored.map((blob) => blob.hash),
-        );
-      },
-      (hashes) => this.#deleteSomeChunks(hashes),
-    );
-    const comments = await this.#sweepKeys(
-      signal,
-      async (after) => {
-        const page = await this.#db.sitepingFeedback.groupBy({
-          by: "projectName",
-          where: { projectName: { gt: after } },
-          orderBy: { projectName: "asc" },
-          take: SWEEP_PAGE,
-        });
-        return page.map((feedback) => feedback.projectName);
-      },
-      async (names) => {
-        const found = await this.#db.artifact.findMany({
-          where: { id: { in: names } },
-          select: { id: true },
-        });
-        return without(
-          names,
-          found.map((artifact) => artifact.id),
-        );
-      },
-      async (names) =>
-        (await this.#db.sitepingFeedback.deleteMany({ where: { projectName: { in: names } } })).count,
-    );
-    return { content, chunks, comments };
-  }
-
-  // Looks without the lock, then checks each batch again under it, as an upload may have run since.
-  async #sweepKeys(
-    signal: AbortSignal | undefined,
-    page: (after: string) => Promise<string[]>,
-    orphaned: (keys: string[]) => Promise<string[]>,
-    remove: (keys: string[]) => Promise<number>,
-  ): Promise<number> {
-    let removed = 0;
-    for (let after = ""; !signal?.aborted; ) {
-      await yieldToOthers();
-      const keys = await page(after);
-      if (keys.length === 0) break;
-      after = keys[keys.length - 1];
-      const found = await orphaned(keys);
-      for (let i = 0; i < found.length && !signal?.aborted; i += SWEEP_BATCH) {
-        let count: number;
-        // A full batch may have left rows behind, since one call deletes a limited number of them.
-        do {
-          await yieldToOthers();
-          count = await this.#exclusive(async () => remove(await orphaned(found.slice(i, i + SWEEP_BATCH))));
-          removed += count;
-        } while (count >= SWEEP_BATCH && !signal?.aborted);
-      }
     }
+    return deleted;
+  }
+
+  // Also takes what a crash left of an upload. Between two batches it lets uploads in.
+  async removeUnusedContent(signal?: AbortSignal): Promise<number> {
+    let removed = 0;
+    let batch: { hash: string }[];
+    let after = "";
+    do {
+      batch = await this.#exclusive(async () => {
+        // Only the previous release leaves chunks without a Blob row.
+        const unused = await this.#db.$queryRaw<{ hash: string }[]>`
+          SELECT hash FROM Blob b
+          WHERE hash > ${after} AND NOT EXISTS (SELECT 1 FROM VersionFile WHERE blobHash = b.hash)
+          UNION
+          SELECT hash FROM BlobChunk c
+          WHERE hash > ${after} AND NOT EXISTS (SELECT 1 FROM Blob WHERE hash = c.hash)
+          ORDER BY hash LIMIT ${CLEANUP_BATCH}`;
+        for (const { hash } of unused) {
+          await this.#removeContent(hash, signal);
+          if (signal?.aborted) return [];
+          removed++;
+          after = hash;
+        }
+        return unused;
+      });
+    } while (batch.length === CLEANUP_BATCH);
     return removed;
   }
 
-  // One statement per chunk, as freeing a large row can take a while on a slow disk.
-  async #deleteSomeChunks(hashes: string[]): Promise<number> {
-    const chunks = await this.#db.blobChunk.findMany({
-      where: { hash: { in: hashes } },
-      select: { hash: true, index: true },
-      take: SWEEP_BATCH,
-    });
-    for (const chunk of chunks) {
+  // Comments that were stored while their artifact was being deleted.
+  async removeOrphanedComments(signal?: AbortSignal): Promise<number> {
+    // In this order, or the comments of an artifact created in between would look orphaned.
+    const commented = await this.#db.sitepingFeedback.groupBy({ by: "projectName" });
+    const artifacts = await this.#db.artifact.findMany({ select: { id: true } });
+    const ids = new Set(artifacts.map(({ id }) => id));
+    let removed = 0;
+    for (const { projectName } of commented.filter((each) => !ids.has(each.projectName))) {
       await yieldToOthers();
-      await this.#db.blobChunk.deleteMany({ where: chunk });
+      if (signal?.aborted) break;
+      removed += (await this.#db.sitepingFeedback.deleteMany({ where: { projectName } })).count;
     }
-    return chunks.length;
+    return removed;
   }
 
   async isCurrent(grant: Pick<Grant, "artifactId" | "slugHash">): Promise<boolean> {
@@ -474,12 +385,14 @@ export class Artifacts {
     return _max.number ?? 0;
   }
 
-  // What a failed upload stored goes at once, not only with the sweep of the next start.
-  async #removingOnFailure<T>(task: () => Promise<T>): Promise<T> {
+  // What a failed upload has stored goes at once, not only with the clean-up of the next start.
+  async #storing<T>(task: () => Promise<T>): Promise<T> {
     try {
-      return await task();
+      return await this.#exclusive(task);
     } catch (error) {
-      await this.#removeUnusedContent().catch(logCleanupFailure);
+      await this.removeUnusedContent().catch((failure) =>
+        console.error("Could not remove the content of a failed upload", failure),
+      );
       throw error;
     }
   }
@@ -490,39 +403,39 @@ export class Artifacts {
       await yieldToOthers();
       const hash = createHash("sha256").update(data).digest("hex");
       rows.push({ path, contentType, blobHash: hash });
-      if (await this.#db.blob.findUnique({ where: { hash } })) continue;
+      const stored = await this.#db.blob.findUnique({ where: { hash } });
+      if (stored?.complete) continue;
 
       await this.#db.blobChunk.deleteMany({ where: { hash } });
-      try {
-        for (let index = 0; index * CHUNK_BYTES < data.length; index++) {
-          await yieldToOthers();
-          const { buffer, byteOffset, byteLength } = data.subarray(
-            index * CHUNK_BYTES,
-            (index + 1) * CHUNK_BYTES,
-          );
-          const base64 = Buffer.from(buffer, byteOffset, byteLength).toString("base64");
-          await this.#db.blobChunk.createMany({ data: { hash, index, data: base64 } });
-        }
-        await this.#db.blob.create({ data: { hash, size: data.length } });
-      } catch (error) {
-        await this.#db.blobChunk.deleteMany({ where: { hash } }).catch(logCleanupFailure);
-        throw error;
+      // An incomplete row can be in use after a rollback, so it is completed and not replaced.
+      if (!stored) await this.#db.blob.create({ data: { hash, size: data.length, complete: false } });
+      for (let index = 0; index * CHUNK_BYTES < data.length; index++) {
+        await yieldToOthers();
+        const { buffer, byteOffset, byteLength } = data.subarray(
+          index * CHUNK_BYTES,
+          (index + 1) * CHUNK_BYTES,
+        );
+        const base64 = Buffer.from(buffer, byteOffset, byteLength).toString("base64");
+        await this.#db.blobChunk.createMany({ data: { hash, index, data: base64 } });
       }
+      await this.#db.blob.update({ where: { hash }, data: { complete: true } });
     }
     return rows;
   }
 
-  async #removeUnusedContent(): Promise<void> {
-    const unused = await this.#db.blob.findMany({
-      where: { files: { none: {} } },
-      select: { hash: true },
+  // One statement per chunk, as freeing a large row can take a while on a slow disk.
+  async #removeContent(hash: string, signal?: AbortSignal): Promise<void> {
+    // First, so that content cut short by a crash or the signal is not used again.
+    await this.#db.blob.updateMany({ where: { hash }, data: { complete: false } });
+    const chunks = await this.#db.blobChunk.findMany({
+      where: { hash },
+      select: { hash: true, index: true },
     });
-    for (const { hash } of unused) {
+    for (const chunk of chunks) {
       await yieldToOthers();
-      await this.#db.$transaction([
-        this.#db.blob.delete({ where: { hash } }),
-        this.#db.blobChunk.deleteMany({ where: { hash } }),
-      ]);
+      if (signal?.aborted) return;
+      await this.#db.blobChunk.deleteMany({ where: chunk });
     }
+    await this.#db.blob.deleteMany({ where: { hash } });
   }
 }

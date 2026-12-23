@@ -53,7 +53,7 @@ async function announce(artifacts: Artifacts, defaultDays: number | undefined, i
   console.log(on + due);
 }
 
-// Expiry runs hourly, the sweep once per start. The returned function stops both and waits for a step.
+// Expiry runs hourly, the clean-up once per start. The returned function stops both and waits for a step.
 export function startExpiry(
   artifacts: Artifacts,
   defaultDays: number | undefined,
@@ -66,16 +66,13 @@ export function startExpiry(
     deleteExpired(artifacts, defaultDays, new Date(), stopped.signal).catch((error) =>
       console.error("Expiry run failed", error),
     );
-  const sweep = async () => {
+  const cleanUp = async (what: string, remove: (signal: AbortSignal) => Promise<number>) => {
+    if (stopped.signal.aborted) return;
     try {
-      const { content, chunks, comments } = await artifacts.sweep(stopped.signal);
-      if (content || chunks || comments) {
-        console.log(
-          `Removed leftovers: ${content} unused files, ${chunks} content chunks, ${comments} comments`,
-        );
-      }
+      const count = await remove(stopped.signal);
+      if (count) console.log(`Removed leftovers: ${count} ${what}`);
     } catch (error) {
-      console.error("Sweep failed", error);
+      console.error(`Could not remove leftover ${what}`, error);
     }
   };
   const start = (step: () => Promise<unknown>) => {
@@ -91,7 +88,8 @@ export function startExpiry(
   const first = setTimeout(() => {
     start(async () => {
       await expire();
-      if (!stopped.signal.aborted) await sweep();
+      await cleanUp("comments", (signal) => artifacts.removeOrphanedComments(signal));
+      await cleanUp("unused files", (signal) => artifacts.removeUnusedContent(signal));
     });
     hourly = setInterval(() => start(expire), RUN_EVERY_MS).unref();
   }, firstRunMs).unref();

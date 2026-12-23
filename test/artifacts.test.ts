@@ -267,7 +267,7 @@ test("a full disk leaves none of the upload behind", async () => {
 test("a cleanup that fails too is logged and the upload's own error stays", async () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   await db.$executeRawUnsafe(
-    "CREATE TRIGGER keep BEFORE DELETE ON BlobChunk BEGIN SELECT RAISE(ABORT, 'no'); END",
+    "CREATE TRIGGER keep BEFORE DELETE ON Blob BEGIN SELECT RAISE(ABORT, 'no'); END",
   );
   const [{ page_count }] = await db.$queryRawUnsafe<[{ page_count: bigint }]>("PRAGMA page_count");
   await db.$queryRawUnsafe(`PRAGMA max_page_count = ${Number(page_count) + 100}`);
@@ -377,12 +377,41 @@ test("an empty file is stored and read", async () => {
   expect(await chunks(id, 1)).toEqual([]);
 });
 
-test("leftover chunks from an interrupted upload are replaced", async () => {
+test.each([
+  ["with its row", true],
+  ["without one, as the previous release leaves it", false],
+])("content of an interrupted upload %s is replaced, not used", async (_, row) => {
   const hash = createHash("sha256").update("good").digest("hex");
   await db.blobChunk.createMany({
     data: [0, 1].map((index) => ({ hash, index, data: Buffer.from("stale").toString("base64") })),
   });
+  if (row) await db.blob.create({ data: { hash, size: 4, complete: false } });
   const { id } = await a.create("One", [html("good")]);
   expect(Buffer.concat(await chunks(id, 1)).toString()).toBe("good");
   expect(await db.blobChunk.count()).toBe(1);
+});
+
+test("a file whose content is incomplete is an error, never served", async () => {
+  const { id } = await a.create("One", [html("1")]);
+  await db.blob.updateMany({ data: { complete: false } });
+  await expect(a.file(id, 1, "index.html")).rejects.toThrow("incomplete");
+  await expect(a.files(id, 1)).rejects.toThrow("incomplete");
+});
+
+test("publishing the same content again repairs a file whose content is incomplete", async () => {
+  const { id, slug } = await a.create("One", [html("1")]);
+  await db.blob.updateMany({ data: { complete: false } });
+  await db.blobChunk.deleteMany();
+  await a.publish(slug, [html("1")], { base: 1, force: false });
+  for (const version of [1, 2]) expect(Buffer.concat(await chunks(id, version)).toString()).toBe("1");
+});
+
+test("content is marked complete only after its last chunk", async () => {
+  await db.$executeRawUnsafe(
+    `CREATE TRIGGER early BEFORE INSERT ON BlobChunk WHEN (SELECT complete FROM Blob WHERE hash = new.hash) IS NOT 0
+    BEGIN SELECT RAISE(ABORT, 'no incomplete row'); END`,
+  );
+  const { id } = await a.create("Big", [html(new Uint8Array(3 * CHUNK_BYTES))]);
+  expect(await db.blob.findMany({ select: { complete: true } })).toEqual([{ complete: true }]);
+  expect(await chunks(id, 1)).toHaveLength(3);
 });
