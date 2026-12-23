@@ -26,6 +26,13 @@ for path in "$data" "$data"/artifacts.db*; do
   [ ! -e "$path" ] || [ -w "$path" ] ||
     fail "$path is not writable for user $(id -u). Mount the volume read-write and give it to that user: chown -R $(id -u):$(id -g) $(quote "$data")"
 done
+# Held until this process ends, however it ends. Two servers on one database lose files.
+exec 9< "$data"
+flock -n 9 2>/dev/null || {
+  # Any other code means that the file system has no locks.
+  [ $? -ne 1 ] || fail "Another instance is using $data. Stop it first: two at once would lose data."
+  echo "Warning: cannot lock $data, so make sure that no second instance uses it." >&2
+}
 # SQLite would create it without write access for the group, and its other files copy the mode.
 [ -e "$data/artifacts.db" ] || : > "$data/artifacts.db"
 

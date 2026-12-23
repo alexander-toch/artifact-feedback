@@ -51,3 +51,9 @@ test("comments survive docker compose restart", async ({ page }) => {
   await openThread(page, "How fast");
   await expect(replies(page)).toHaveText(/Next day would be good$/);
 });
+
+test("a second instance on the same data refuses to start", async () => {
+  const second = () => compose("run", "--rm", "--no-deps", "plain");
+  expect(second).toThrow(/Another instance is using \/data\. Stop it first/);
+  expect((await fetch(`${PLAIN}/healthz`)).status).toBe(200);
+});
