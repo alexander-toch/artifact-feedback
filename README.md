@@ -33,7 +33,7 @@ You need Docker. The secrets in `compose.yaml` are public examples, so keep this
 5. Publish the corrected page as version 2, and reload the link:
 
    ```bash
-   COPYFILE_DISABLE=1 tar czf - -C examples/demo-v2 . | curl "http://localhost:8080/api/artifacts/SLUG/versions?base=1" \
+   COPYFILE_DISABLE=1 tar czf - -C examples/demo assets -C ../demo-v2 index.html | curl "http://localhost:8080/api/artifacts/SLUG/versions?base=1" \
      -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/gzip" --data-binary @-
    ```
 
