@@ -186,7 +186,7 @@ const say = (message, count = 1) => {
   parent.postMessage(message, "*", channels.map(({ port2 }) => port2));
   for (const { port1 } of channels) port1.postMessage({ type: "af:need-name" });
 };
-const invented = btoa(JSON.stringify({ artifactId: "x", slug: "y", version: 1, write: true, expires: 9999999999 }));
+const invented = btoa(JSON.stringify({ artifactId: "x", slugHash: "y", version: 1, write: true, expires: 9999999999 }));
 say({ type: "af:ready" });
 say({ type: "af:ready" }, 0);
 say({ type: "af:ready", grant: "wrong" });
