@@ -30,7 +30,3 @@ test.each([
 ])("a hello with %s is ignored", (_, change) => {
   expect(acceptPort(hello(change), frame)).toBeNull();
 });
-
-test("nothing is accepted before the frame exists", () => {
-  expect(acceptPort(hello({ source: null }), null)).toBeNull();
-});

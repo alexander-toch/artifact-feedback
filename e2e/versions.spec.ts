@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import type { Page } from "@playwright/test";
 import {
   api,
@@ -13,6 +14,7 @@ import {
   open,
   openPanel,
   openThread,
+  PLAIN,
   panel,
   passTime,
   pins,
@@ -20,6 +22,8 @@ import {
   region,
   replies,
   reply,
+  SECRET,
+  settle,
   test,
   thread,
   widgetIsThere,
@@ -88,6 +92,88 @@ test("a chosen version opens at once, and Back returns to the one before", async
   await versionList(page).selectOption("Version 3 (latest)");
   await expect(page).toHaveURL(url);
   await expectVersion(page, 3);
+});
+
+const frameUrl = (page: Page) => page.frames()[1].url();
+
+// The bar, the frame and the widget agree, and a comment lands on this version.
+async function expectWorking(page: Page, slug: string, version: number) {
+  await expectVersion(page, version);
+  expect(frameUrl(page)).toBe(PLAIN + (await page.locator("iframe").getAttribute("src")));
+  await comment(page, region(page, `Text ${version}`), `On version ${version}`);
+  expect((await feedback(slug)).at(-1)).toMatchObject({ version, message: `On version ${version}` });
+}
+
+const twoPages = (version: number) => ({
+  "index.html": html("Report", `${section(`Text ${version}`)}<a href="more.html">More</a>`),
+  "more.html": html("More", section("Details")),
+});
+
+test("Back after a publish shows the new version, also from the second page of the artifact", async ({
+  page,
+}) => {
+  const { slug, url } = await publish(twoPages(1));
+  await open(page, url, { name: "Dana" });
+  await page.goto(`${PLAIN}/healthz`);
+  await publish(twoPages(2), { slug });
+  await page.goBack();
+  await expectWorking(page, slug, 2);
+
+  await artifact(page).getByRole("link", { name: "More" }).click();
+  await expect(region(page, "Details")).toBeVisible();
+  await widgetIsThere(page);
+  await page.goto(`${PLAIN}/healthz`);
+  await publish(twoPages(3), { slug });
+  await page.goBack();
+  await expectWorking(page, slug, 3);
+  // This entry is from the visit before the publish.
+  await page.evaluate(() => history.back());
+  await settle(page);
+  await expectWorking(page, slug, 3);
+});
+
+test("Back on the next day, when the grant is another one, shows the artifact with its comments", async ({
+  page,
+}) => {
+  const { slug, url } = await publish(html("Report", section("Text 1")));
+  await publish(html("Report", section("Text 2")), { slug });
+  const yesterday = (_: string, body: string) => {
+    const grant = JSON.parse(Buffer.from(body, "base64url").toString());
+    const older = Buffer.from(JSON.stringify({ ...grant, expires: grant.expires - 86_400 }));
+    const payload = older.toString("base64url");
+    return `/c/${payload}.${createHmac("sha256", SECRET).update(`grant:${payload}`).digest("base64url")}/`;
+  };
+  await page.route(url, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      body: (await response.text()).replace(/\/c\/([\w-]+)\.[\w-]+\//, yesterday),
+    });
+  });
+  await open(page, url, { name: "Dana" });
+  const before = frameUrl(page);
+  await expectVersion(page, 2);
+  await page.unroute(url);
+  await page.goto(`${PLAIN}/healthz`);
+  await page.goBack();
+  await expectWorking(page, slug, 2);
+  expect(frameUrl(page)).not.toBe(before);
+});
+
+test("Back inside the artifact returns to its first page and loads it at most once", async ({ page }) => {
+  const { url } = await publish(twoPages(1));
+  await open(page, url, { name: "Dana" });
+  await artifact(page).getByRole("link", { name: "More" }).click();
+  await expect(region(page, "Details")).toBeVisible();
+  await widgetIsThere(page);
+  const shown: string[] = [];
+  page.on("framenavigated", (frame) => shown.push(frame.url()));
+  const requests = countRequests(page, /\/c\/[^/]+\/$/);
+  await page.evaluate(() => history.back());
+  await expect(region(page, "Text 1")).toBeVisible();
+  await comment(page, region(page, "Text 1"), "Back again");
+  expect(shown).toEqual([frameUrl(page)]);
+  expect(requests.count).toBeLessThanOrEqual(1);
 });
 
 test("a version picked with a key waits for Enter", async ({ page }) => {

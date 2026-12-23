@@ -125,7 +125,6 @@ export function artifactPage(
       number === latest ? ` (${texts.latest})` : ""
     }</option>`;
 
-  // The script comes before the frame, so that it is listening when the frame says it is ready.
   return layout(
     frame,
     withBrand(title, frame.brand),
@@ -162,8 +161,8 @@ ${version < latest ? html`<p class="note">${texts.readOnly}</p>` : ""}
 </div>
 </form>
 </dialog>
+<template><iframe src="/c/${grant}/" title="${title}" sandbox="${SANDBOX}"></iframe></template>
 <script src="/review.js"></script>
-<iframe src="/c/${grant}/" title="${title}" sandbox="${SANDBOX}"></iframe>
 </body>`,
   );
 }

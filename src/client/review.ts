@@ -34,8 +34,11 @@ function showName() {
   nameButton.setAttribute("aria-label", `${name}, ${nameButton.dataset.label}`);
 }
 
-// Looked up late: the frame comes after this script in the page.
-const frame = () => document.querySelector("iframe");
+const template = document.querySelector("template") as HTMLTemplateElement;
+const frame = document.importNode(template.content, true).querySelector("iframe") as HTMLIFrameElement;
+// On Back, a frame from the page's own HTML, or with the same name as before, gets its old address again.
+frame.name = String(Math.random());
+document.body.append(frame);
 
 // Ends with the document that sent it, so whatever the frame shows next cannot listen.
 let port: MessagePort | undefined;
@@ -71,7 +74,7 @@ function receive({ data }: MessageEvent<FrameToPage | null>) {
 }
 
 addEventListener("message", (event) => {
-  const accepted = acceptPort(event, frame());
+  const accepted = acceptPort(event, frame);
   if (!accepted) return;
   port?.close();
   port = accepted;
@@ -93,7 +96,7 @@ dialog.addEventListener("submit", (event) => {
 });
 dialog.addEventListener("close", () => {
   // The browser returns focus to the name button, but not into the frame.
-  if (frameAsked) frame()?.focus();
+  if (frameAsked) frame.focus();
   if (dialog.returnValue === "save") send({ type: "af:name", name });
   else if (frameAsked) {
     quietUntil = performance.now() + QUIET_MS;
