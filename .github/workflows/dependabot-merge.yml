@@ -1,0 +1,52 @@
+name: Merge Dependabot updates
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: dependabot-merge
+
+jobs:
+  merge:
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: read
+      statuses: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      # A hijacked release is usually found within days. Security updates have no cooldown of their own.
+      HOLD_DAYS: 3
+    steps:
+      # At most one a day, because two updates that pass on their own can still break each other.
+      - run: |
+          held_until=$(date -u -d "$HOLD_DAYS days ago" +%s)
+          for number in $(gh pr list --app dependabot --base main --json number --jq 'sort_by(.number)[].number'); do
+            commits=$(gh api "repos/$GH_REPO/pulls/$number/commits?per_page=100")
+            if ! jq -e 'all(.author.login == "dependabot[bot]" and .commit.verification.verified)' <<< "$commits" > /dev/null; then
+              echo "#$number has commits that are not from Dependabot"
+              continue
+            fi
+            if [ "$(jq -r '.[-1].commit.committer.date | fromdate' <<< "$commits")" -gt "$held_until" ]; then
+              echo "#$number is younger than $HOLD_DAYS days"
+              continue
+            fi
+            if ! gh pr checks "$number" > /dev/null; then
+              echo "#$number has checks that failed or are still running"
+              continue
+            fi
+            if gh pr merge "$number" --squash --match-head-commit "$(jq -r '.[-1].sha' <<< "$commits")"; then
+              echo "#$number is merged"
+              # A merge by this token starts no workflow on main by itself.
+              gh workflow run ci.yml --ref main
+              exit 0
+            fi
+            echo "::warning::#$number could not be merged. Updates of workflow files need a person."
+          done

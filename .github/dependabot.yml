@@ -1,0 +1,49 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+    groups:
+      # Pinned exactly, so each gets a pull request of its own.
+      minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        exclude-patterns:
+          - "@siteping/*"
+          - prisma
+          - "@prisma/*"
+          - "@hono/node-server"
+          - tar-stream
+    ignore:
+      # SitePing tests its database adapter with Prisma 6 on every database.
+      - dependency-name: prisma
+        versions: [">=7"]
+      - dependency-name: "@prisma/*"
+        versions: [">=7"]
+      # The types follow the Node version of the image.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
