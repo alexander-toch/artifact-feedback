@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import {
   DiskAlmostFull,
   diskFull,
-  emptyLogAfterDeletion,
+  emptyLog,
   isDiskFull,
   requireSpace,
   unknownMigrations,
@@ -211,14 +211,14 @@ test("a commit that fails on a full disk is recognized and logged with SQLite's 
   expect(isDiskFull(late)).toBe(false);
 });
 
-describe("emptyLogAfterDeletion", () => {
+describe("emptyLog", () => {
   async function opened() {
     const db = await testDb();
     const [{ file }] = await db.$queryRawUnsafe<[{ file: string }]>("PRAGMA database_list");
     const add = (slug: string) => db.artifact.create({ data: { slug, title: `${slug}-title` } });
     await add("kept");
     await add("deleted");
-    return { db, file, add, log: () => statSync(`${file}-wal`).size };
+    return { db, file, log: () => statSync(`${file}-wal`).size };
   }
 
   test("takes deleted text out of the files while the server runs", async () => {
@@ -226,22 +226,10 @@ describe("emptyLogAfterDeletion", () => {
     const bytes = () => Buffer.concat([file, `${file}-wal`].map((each) => readFileSync(each)));
     await db.artifact.delete({ where: { slug: "deleted" } });
     expect(bytes().includes("deleted-title")).toBe(true);
-    await emptyLogAfterDeletion(db);
+    await emptyLog(db);
     expect(log()).toBe(0);
     expect(bytes().includes("deleted-title")).toBe(false);
     expect(bytes().includes("kept-title")).toBe(true);
-  });
-
-  test("does nothing without a deletion since the last time", async () => {
-    const { db, add, log } = await opened();
-    await emptyLogAfterDeletion(db);
-    expect(log()).toBeGreaterThan(0);
-    await db.$transaction([db.artifact.deleteMany({ where: { slug: "deleted" } })]);
-    await emptyLogAfterDeletion(db);
-    expect(log()).toBe(0);
-    await add("later");
-    await emptyLogAfterDeletion(db);
-    expect(log()).toBeGreaterThan(0);
   });
 
   test("does not wait for another process that reads, and tries again the next time", async () => {
@@ -254,14 +242,14 @@ describe("emptyLogAfterDeletion", () => {
     await once(reader.stdout, "data");
     await db.artifact.delete({ where: { slug: "deleted" } });
     const start = Date.now();
-    await emptyLogAfterDeletion(db);
+    await emptyLog(db);
     expect(Date.now() - start).toBeLessThan(1000);
     expect(log()).toBeGreaterThan(0);
     expect(await db.$queryRawUnsafe("PRAGMA busy_timeout")).toEqual([{ timeout: 5000n }]);
 
     reader.kill();
     await once(reader, "exit");
-    await emptyLogAfterDeletion(db);
+    await emptyLog(db);
     expect(log()).toBe(0);
   });
 });

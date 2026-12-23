@@ -40,35 +40,13 @@ export const isArtifactGone = (error: unknown): boolean => codeOf(error) === "P2
 // The stock adapter has one connection and runs plain queries inside whatever transaction is open on it,
 // so another request's rollback would discard them. Here they wait for the transaction to end.
 class IsolatedSqlite extends PrismaBetterSQLite3 {
-  emptyLogAfterDeletion = async () => {};
-
   override async connect() {
     const db = await super.connect();
     const queue = exclusive();
-    let deleted = false;
-    const watched =
-      <T>(run: (query: Query) => Promise<T>) =>
-      (query: Query) => {
-        if (/^\s*DELETE/i.test(query.sql)) deleted = true;
-        return run(query);
-      };
-    const queryRaw = watched(db.queryRaw.bind(db));
-    const executeRaw = watched(db.executeRaw.bind(db));
+    const queryRaw = db.queryRaw.bind(db);
+    const executeRaw = db.executeRaw.bind(db);
     const startTransaction = db.startTransaction.bind(db);
 
-    this.emptyLogAfterDeletion = () =>
-      queue(async () => {
-        if (!deleted) return;
-        const pragma = (sql: string) => queryRaw({ sql: `PRAGMA ${sql}`, args: [], argTypes: [] });
-        // A reader in another process would block every request for the usual timeout.
-        await pragma("busy_timeout=0");
-        try {
-          const [[busy]] = (await pragma("wal_checkpoint(TRUNCATE)")).rows;
-          deleted = Number(busy) !== 0;
-        } finally {
-          await pragma(`busy_timeout=${BUSY_TIMEOUT_MS}`);
-        }
-      });
     db.queryRaw = (query) => queue(() => queryRaw(query));
     db.executeRaw = (query) => queue(() => executeRaw(query));
     db.startTransaction = (level) =>
@@ -77,11 +55,7 @@ class IsolatedSqlite extends PrismaBetterSQLite3 {
           () =>
             new Promise<void>((ended) => {
               startTransaction(level).then(
-                (tx) => {
-                  tx.queryRaw = watched(tx.queryRaw.bind(tx));
-                  tx.executeRaw = watched(tx.executeRaw.bind(tx));
-                  started(endingWith(tx, ended));
-                },
+                (tx) => started(endingWith(tx, ended)),
                 (error) => {
                   failed(error);
                   ended();
@@ -94,7 +68,6 @@ class IsolatedSqlite extends PrismaBetterSQLite3 {
   }
 }
 
-type Query = Parameters<Awaited<ReturnType<PrismaBetterSQLite3["connect"]>>["queryRaw"]>[0];
 type Transaction = Awaited<
   ReturnType<Awaited<ReturnType<PrismaBetterSQLite3["connect"]>>["startTransaction"]>
 >;
@@ -125,12 +98,9 @@ function endingWith(tx: Transaction, ended: () => void): Transaction {
   return tx;
 }
 
-const adapters = new WeakMap<Db, IsolatedSqlite>();
-
 export async function openDb(dataDir: string): Promise<Db> {
   const adapter = new IsolatedSqlite({ url: `file:${resolve(dataDir, "artifacts.db")}` });
   const db = new sqlite.PrismaClient({ adapter });
-  adapters.set(db, adapter);
   const pragmas = [
     "journal_mode=WAL",
     `busy_timeout=${BUSY_TIMEOUT_MS}`,
@@ -146,8 +116,14 @@ export async function openDb(dataDir: string): Promise<Db> {
 }
 
 // Until later writes replace it, deleted text stays readable in the write-ahead log.
-export async function emptyLogAfterDeletion(db: Db): Promise<void> {
-  await adapters.get(db)?.emptyLogAfterDeletion();
+export async function emptyLog(db: Db): Promise<void> {
+  // A reader in another process, such as a backup, would block every request for the usual timeout.
+  await db.$queryRawUnsafe("PRAGMA busy_timeout=0");
+  try {
+    await db.$queryRawUnsafe("PRAGMA wal_checkpoint(TRUNCATE)");
+  } finally {
+    await db.$queryRawUnsafe(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS}`);
+  }
 }
 
 // Throws unless content of this size fits and leaves the reserve, or a fifth of a small volume, free.

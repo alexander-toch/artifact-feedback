@@ -1,5 +1,5 @@
 import { type Artifacts, yieldToOthers } from "./artifacts.ts";
-import { type Db, emptyLogAfterDeletion } from "./db.ts";
+import { type Db, emptyLog } from "./db.ts";
 
 export type Expirable = { expireAfterDays: number | null; lastActivityAt: Date };
 
@@ -79,9 +79,7 @@ export function startExpiry(
   const run = async (first: boolean) => {
     await expire();
     if (first) await removeUnused();
-    await emptyLogAfterDeletion(db).catch((error) =>
-      console.error("Could not empty the write-ahead log", error),
-    );
+    await emptyLog(db).catch((error) => console.error("Could not empty the write-ahead log", error));
   };
   const start = (step: () => Promise<unknown>) => {
     running ??= step().finally(() => {

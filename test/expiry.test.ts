@@ -3,13 +3,13 @@ import { setImmediate } from "node:timers/promises";
 import { PrismaStore } from "@siteping/adapter-prisma";
 import { beforeEach, describe, expect, type MockInstance, onTestFinished, test, vi } from "vitest";
 import { Artifacts, CHUNK_BYTES, type StoredFile } from "../src/artifacts.ts";
-import { type Db, emptyLogAfterDeletion } from "../src/db.ts";
+import { type Db, emptyLog } from "../src/db.ts";
 import { deleteExpired, expiresAt, startExpiry } from "../src/expiry.ts";
 import { testDb } from "./helpers.ts";
 
 vi.mock("../src/db.ts", async (original) => {
   const real = await original<typeof import("../src/db.ts")>();
-  return { ...real, emptyLogAfterDeletion: vi.fn(real.emptyLogAfterDeletion) };
+  return { ...real, emptyLog: vi.fn(real.emptyLog) };
 });
 
 const DAY = 86_400_000;
@@ -407,7 +407,7 @@ describe("startExpiry", () => {
     fakeTimers();
     vi.spyOn(a, "list").mockResolvedValue([]);
     const content = vi.spyOn(a, "removeUnusedContent").mockResolvedValue(0);
-    const empty = vi.mocked(emptyLogAfterDeletion).mockRejectedValueOnce(new Error("locked"));
+    const empty = vi.mocked(emptyLog).mockRejectedValueOnce(new Error("locked"));
     onTestFinished(() => void empty.mockReset());
 
     const stop = startExpiry(a, db, 30);
