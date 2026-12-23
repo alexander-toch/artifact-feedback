@@ -12,6 +12,7 @@ import { withoutLibraryName } from "./labels.ts";
 import { keepLive } from "./live.ts";
 import { namePrompt } from "./name-prompt.ts";
 import { pagePath, readGrant } from "./page-path.ts";
+import { snapToSections } from "./snap.ts";
 import { expired } from "./xhr.ts";
 
 type Init = Extract<PageToFrame, { type: "af:init" }>;
@@ -167,6 +168,7 @@ function start(
   // A move inside the panel does not leave its shadow root.
   root.addEventListener("focusin", (event) => onFocus(event, host), true);
   tidy(root, write);
+  if (write) snapToSections(SURFACES);
   followArtifact(parts, host);
   keepLive({ widget, root, headers, openedId: () => openedId, onReplaced: prompt.replaced });
   void expired.then(() => port.postMessage({ type: "af:expired" } satisfies FrameToPage));
