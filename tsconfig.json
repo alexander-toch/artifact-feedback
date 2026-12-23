@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src", "test", "e2e", "vitest.config.ts", "playwright.config.ts"]
+  "include": ["src", "test", "e2e", "docs/media", "vitest.config.ts", "playwright.config.ts"]
 }
