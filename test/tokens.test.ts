@@ -1,9 +1,11 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, test } from "vitest";
-import { signGrant, signSession, verifyGrant, verifySession } from "../src/tokens.ts";
+import { signGrant, signSession, slugHash, verifyGrant, verifySession } from "../src/tokens.ts";
 
 const SECRET = "s".repeat(32);
 const GRANT = { artifactId: "a1", slug: "slug", version: 3, write: false };
+const { slug, ...REST } = GRANT;
+const SIGNED = { ...REST, slugHash: slugHash(slug) };
 const NOW = new Date("2026-12-22T10:00:00Z");
 const at = (iso: string) => new Date(iso);
 
@@ -28,8 +30,14 @@ const garbage = [
 test("round trip", () => {
   const token = signGrant(SECRET, GRANT, NOW);
   expect(token).toMatch(/^[\w-]+\.[\w-]{43}$/);
-  expect(verifyGrant(SECRET, token, NOW)).toEqual({ ...GRANT, expires: Date.UTC(2026, 11, 24) / 1000 });
+  expect(verifyGrant(SECRET, token, NOW)).toEqual({ ...SIGNED, expires: Date.UTC(2026, 11, 24) / 1000 });
   expect(verifySession(SECRET, "pw", signSession(SECRET, "pw", NOW), NOW)).toBe(true);
+});
+
+test("a grant does not reveal the slug, which is the permanent link", () => {
+  const permanent = "d_strpTwLJ-yVDQTLETdUA";
+  const [payload] = signGrant(SECRET, { ...GRANT, slug: permanent }, NOW).split(".");
+  expect(Buffer.from(payload, "base64url").toString()).not.toContain(permanent);
 });
 
 test("same inputs on the same UTC day give the same token", () => {
@@ -72,7 +80,7 @@ test("expired, altered and foreign-secret tokens return null", () => {
 
 describe("a signed payload of the wrong shape", () => {
   const expires = Date.UTC(2027, 0, 1) / 1000;
-  const valid = { ...GRANT, expires };
+  const valid = { ...SIGNED, expires };
 
   test.each([
     "not json",
@@ -82,7 +90,7 @@ describe("a signed payload of the wrong shape", () => {
     "[]",
     "{}",
     JSON.stringify({ ...valid, artifactId: 1 }),
-    JSON.stringify({ ...valid, slug: undefined }),
+    JSON.stringify({ ...valid, slugHash: undefined }),
     JSON.stringify({ ...valid, version: "3" }),
     JSON.stringify({ ...valid, version: 1.5 }),
     JSON.stringify({ ...valid, write: "yes" }),
@@ -100,7 +108,7 @@ test("a session token is not accepted as a grant, and the reverse", () => {
   expect(verifyGrant(SECRET, signSession(SECRET, "pw", NOW), NOW)).toBeNull();
   expect(verifySession(SECRET, "pw", signGrant(SECRET, GRANT, NOW), NOW)).toBe(false);
   // Same payload, so only the signed prefix tells them apart.
-  const json = JSON.stringify({ ...GRANT, expires: Date.UTC(2027, 0, 1) / 1000 });
+  const json = JSON.stringify({ ...SIGNED, expires: Date.UTC(2027, 0, 1) / 1000 });
   expect(verifyGrant(SECRET, forge("grant", json), NOW)).not.toBeNull();
   expect(verifyGrant(SECRET, forge("session", json), NOW)).toBeNull();
 });

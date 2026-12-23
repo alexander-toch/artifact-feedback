@@ -65,7 +65,7 @@ export function contentRoutes({ config, artifacts }: AppDeps): Hono {
     const url = new URL(c.req.url);
     const [, , token = "", ...segments] = url.pathname.split("/");
     const grant = verifyGrant(config.secret, token);
-    if (!grant || !(await artifacts.isCurrent(grant.artifactId, grant.slug))) return c.text(FORBIDDEN, 403);
+    if (!grant || !(await artifacts.isCurrent(grant))) return c.text(FORBIDDEN, 403);
     // "./" keeps a folder name with a colon from reading as a URL scheme.
     const toFolder = (name: string) => c.redirect(`./${name}/${url.search}`);
     if (segments.length === 0) return toFolder(token);

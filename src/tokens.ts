@@ -1,11 +1,14 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
-export type Grant = { artifactId: string; slug: string; version: number; write: boolean; expires: number }; // epoch seconds
+type Access = { artifactId: string; version: number; write: boolean };
+// Artifacts can read their grant, so it has no slug, which is the permanent link.
+export type Grant = Access & { slugHash: string; expires: number }; // epoch seconds
 
 const DAY_S = 86_400;
 export const SESSION_SECONDS = 30 * DAY_S;
 
 export const digest = (value: string) => createHash("sha256").update(value).digest();
+export const slugHash = (slug: string) => digest(slug).toString("base64url");
 const mac = (secret: string, data: string) => createHmac("sha256", secret).update(data).digest("base64url");
 const seconds = (now: Date) => Math.floor(now.getTime() / 1000);
 
@@ -34,19 +37,19 @@ function open(
 }
 
 // Expiry counts in whole days, so a page reloaded the same day keeps its URLs and the browser cache.
-export function signGrant(secret: string, g: Omit<Grant, "expires">, now = new Date()): string {
+export function signGrant(secret: string, g: Access & { slug: string }, now = new Date()): string {
   const { artifactId, slug, version, write } = g;
   const expires = (Math.floor(seconds(now) / DAY_S) + 2) * DAY_S;
-  return sign(secret, "grant", { artifactId, slug, version, write, expires });
+  return sign(secret, "grant", { artifactId, slugHash: slugHash(slug), version, write, expires });
 }
 
 export function verifyGrant(secret: string, token: string, now = new Date()): Grant | null {
   const payload = open(secret, "grant", token, now);
   if (!payload) return null;
-  const { artifactId, slug, version, write, expires } = payload;
-  if (typeof artifactId !== "string" || typeof slug !== "string") return null;
+  const { artifactId, slugHash, version, write, expires } = payload;
+  if (typeof artifactId !== "string" || typeof slugHash !== "string") return null;
   if (!Number.isInteger(version) || typeof write !== "boolean") return null;
-  return { artifactId, slug, version: version as number, write, expires: expires as number };
+  return { artifactId, slugHash, version: version as number, write, expires: expires as number };
 }
 
 const passwordMac = (secret: string, password: string) => mac(secret, `password:${password}`);

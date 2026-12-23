@@ -3,6 +3,7 @@ import { setImmediate } from "node:timers/promises";
 import type { Db } from "./db.ts";
 import { exclusive } from "./exclusive.ts";
 import type { Expirable } from "./expiry.ts";
+import { type Grant, slugHash } from "./tokens.ts";
 
 export type StoredFile = { path: string; contentType: string; data: Uint8Array };
 export type FileInfo = { path: string; contentType: string; hash: string; size: number };
@@ -360,8 +361,10 @@ export class Artifacts {
     return chunks.length;
   }
 
-  async isCurrent(id: string, slug: string): Promise<boolean> {
-    return (await this.#db.artifact.count({ where: { id, slug } })) > 0;
+  async isCurrent(grant: Pick<Grant, "artifactId" | "slugHash">): Promise<boolean> {
+    const where = { id: grant.artifactId };
+    const artifact = await this.#db.artifact.findUnique({ where, select: { slug: true } });
+    return artifact !== null && slugHash(artifact.slug) === grant.slugHash;
   }
 
   async file(id: string, version: number, path: string): Promise<FileInfo | null> {

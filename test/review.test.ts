@@ -7,7 +7,7 @@ import { loadConfig } from "../src/config.ts";
 import { SANDBOX } from "../src/content.ts";
 import { Limiter } from "../src/limiter.ts";
 import { accentColors, contrast } from "../src/review-page.ts";
-import { signSession, verifyGrant } from "../src/tokens.ts";
+import { signSession, slugHash, verifyGrant } from "../src/tokens.ts";
 import { testDb } from "./helpers.ts";
 
 const SECRET = "s".repeat(32);
@@ -57,7 +57,7 @@ test("page shows title, brand, version list and a sandboxed iframe on the latest
   expect(page).toMatch(/<option value="1">Version 1<\/option>/);
   expect(page).toMatch(/<option value="2" selected[^>]*>Version 2 \(latest\)<\/option>/);
   expect(page).toContain(`sandbox="${SANDBOX}"`);
-  expect(grantIn(page)).toMatchObject({ artifactId: id, slug, version: 2, write: true });
+  expect(grantIn(page)).toMatchObject({ artifactId: id, slugHash: slugHash(slug), version: 2, write: true });
 });
 
 test("without brand settings there is no logo and no empty brand", async () => {

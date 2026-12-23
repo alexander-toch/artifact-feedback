@@ -141,7 +141,7 @@ export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_I
 
   const grantOf = async (c: Context) => {
     const grant = verifyGrant(config.secret, c.req.header(GRANT_HEADER) ?? "");
-    if (!grant || !(await artifacts.isCurrent(grant.artifactId, grant.slug))) return null;
+    if (!grant || !(await artifacts.isCurrent(grant))) return null;
     grants.set(c.req.raw, grant);
     return grant;
   };

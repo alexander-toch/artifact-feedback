@@ -3,6 +3,7 @@ import { PrismaStore } from "@siteping/adapter-prisma";
 import { beforeEach, expect, test, vi } from "vitest";
 import { Artifacts, CHUNK_BYTES, NotFound, Outdated, type StoredFile } from "../src/artifacts.ts";
 import type { Db } from "../src/db.ts";
+import { slugHash } from "../src/tokens.ts";
 import { testDb } from "./helpers.ts";
 
 let db: Db;
@@ -170,8 +171,9 @@ test("replaceSlug: old slug throws NotFound, versions stay", async () => {
   expect(next).toMatch(/^[A-Za-z0-9_-]{22,}$/);
   await expect(a.get(slug)).rejects.toBeInstanceOf(NotFound);
   expect(await a.get(next)).toMatchObject({ id, versions: [{ number: 1 }] });
-  expect(await a.isCurrent(id, slug)).toBe(false);
-  expect(await a.isCurrent(id, next)).toBe(true);
+  expect(await a.isCurrent({ artifactId: id, slugHash: slugHash(slug) })).toBe(false);
+  expect(await a.isCurrent({ artifactId: id, slugHash: slugHash(next) })).toBe(true);
+  expect(await a.isCurrent({ artifactId: "gone", slugHash: slugHash(next) })).toBe(false);
 });
 
 test("unknown slugs throw NotFound", async () => {
