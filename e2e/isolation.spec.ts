@@ -89,12 +89,16 @@ document.querySelector("button").onclick = async () => {
   ),
 });
 
-const removeHeader = (page: Page) =>
-  page.route("**/c/**", async (route) => {
+async function removeHeader(page: Page) {
+  // Chromium does not know where a changed page came from, and would block its requests to localhost.
+  if (page.context().browser()?.browserType().name() === "chromium")
+    await page.context().grantPermissions(["local-network-access"]);
+  await page.route("**/c/**", async (route) => {
     const response = await route.fetch();
     const { "content-security-policy": _, ...headers } = response.headers();
     await route.fulfill({ response, headers });
   });
+}
 
 async function removeSandbox(page: Page) {
   await removeHeader(page);
