@@ -73,7 +73,9 @@ test("a rectangle that also covers something else keeps all of it", async ({ pag
     `<div role="region" aria-label="${name}" data-feedback-anchor="${name.toLowerCase()}">${name}</div>`;
   const note = `<div role="region" aria-label="Note">A line without a key</div>`;
   const body = section("Chart") + note + section("Table") + small("One") + small("Two");
-  const { slug, url } = await publish(html("Several", body));
+  // SitePing's hint covers the top of the page, more of it with wider fonts.
+  const lower = "<style>main { padding-top: 80px !important }</style>";
+  const { slug, url } = await publish(html("Several", body, lower));
   await open(page, url, { name: "Dana" });
   await draw(page, ["One", "Two"], allSides(3), "Two small ones");
   await draw(page, ["Chart", "Table"], allSides(3), "Two sections");
