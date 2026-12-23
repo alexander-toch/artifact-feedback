@@ -29,6 +29,7 @@ import { html, section, site } from "./pages.ts";
 
 // The keys are what the server asks for. With the right ones and no sandbox, every attempt works.
 type Target = { slug: string; id: string; grant: string; token: string };
+const REFUSED_WITH_ANY_KEY = "comments of another artifact with its own key";
 
 // Tries everything it must not be able to do, and writes down what happened.
 const attack = ({ slug, id, grant, token }: Target) => ({
@@ -75,6 +76,11 @@ const attempts = {
   "files of another artifact": () => read("/c/${grant}/", { credentials: "omit" }),
   "comments of another artifact": () =>
     read("/api/siteping?projectName=${id}", { credentials: "omit", headers: { "X-Artifact-Grant": "${grant}" } }),
+  "${REFUSED_WITH_ANY_KEY}": () =>
+    read("/api/siteping?projectName=${id}", {
+      credentials: "omit",
+      headers: { "X-Artifact-Grant": location.pathname.split("/")[2] },
+    }),
   "its own page": () => read(location.href, { credentials: "omit" }),
 };
 document.querySelector("button").onclick = async () => {
@@ -145,7 +151,9 @@ for (const where of [
     const target = direct ? page : artifact(page);
     await target.getByRole("button", { name: "Attack" }).click();
     await expect(target.getByText(/^Worked: /)).toHaveText(
-      open ? /^Worked: .*its own page\. Failed: $/ : /^Worked: its own page\. /,
+      open
+        ? new RegExp(`^Worked: .*its own page\\. Failed: ${REFUSED_WITH_ANY_KEY}$`)
+        : /^Worked: its own page\. /,
     );
   });
 }
@@ -226,7 +234,7 @@ test.describe("a foreign page inside the frame", () => {
     expect(await answersIn(page)).toEqual([]);
     const { name, ...seen } = await seenIn(page);
     expect(seen).toEqual({ referrer: "", address: "blocked", page: "blocked" });
-    expect(name, "the frame has a random number as its name").toMatch(/^0\.\d+(e-\d+)?$/);
+    expect(name, "the frame has a random number as its name").toMatch(/^(0\.\d+|[1-9](\.\d+)?e-\d+)$/);
 
     await nameButton(page).click();
     await giveName(page, "Changed");
