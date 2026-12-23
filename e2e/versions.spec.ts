@@ -231,7 +231,7 @@ test("a new version is announced, also after a failed request, and opens on Load
   page,
   noise,
 }) => {
-  noise.allow(/latest|fail|blocked|connect/i);
+  noise.allow(/^error: Failed to load resource: net::ERR_FAILED$/);
   const { slug, url } = await publish(site(1));
   await page.clock.install();
   await open(page, url);

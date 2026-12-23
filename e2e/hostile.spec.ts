@@ -158,7 +158,13 @@ for (const [where, head] of [
     page,
     noise,
   }) => {
-    noise.allow(/500|429|fail|access control|Cross-Origin|NetworkError/i);
+    noise.allow(
+      /^error: Failed to load resource: the server responded with a status of (500 \(Internal Server Error\)|429 \(Too Many Requests\))$/,
+    );
+    noise.allow(/^error: Failed to load resource: net::ERR_FAILED$/);
+    noise.allow(
+      /^error: \[JavaScript Error: "Cross-Origin Request Blocked: The Same Origin Policy disallows reading the remote resource at http:\/\/localhost:\d+\/api\/siteping\. \(Reason: CORS request did not succeed\)\. Status code: \(null\)\."\]$/,
+    );
     const { slug, url } = await publish(html("Storage", section("Text"), head));
     await page.clock.install();
     await open(page, url, { name: "Dana" });
