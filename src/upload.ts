@@ -34,6 +34,7 @@ const text = (type: string) => `${type}; charset=utf-8`;
 const TYPES = new Map(
   Object.entries({
     html: text("text/html"),
+    htm: text("text/html"),
     css: text("text/css"),
     js: text("text/javascript"),
     mjs: text("text/javascript"),
@@ -43,6 +44,7 @@ const TYPES = new Map(
     txt: text("text/plain"),
     md: text("text/markdown"),
     csv: text("text/csv"),
+    vtt: text("text/vtt"),
     xml: text("application/xml"),
     png: "image/png",
     jpg: "image/jpeg",
@@ -297,12 +299,25 @@ function rootAbsolutePaths(html: string): string[] {
   return [...found];
 }
 
+const POLICY = /<meta\s[^<>]*http-equiv\s*=\s*["']?content-security-policy(?![\w-])/i;
+
 export function findWarnings(files: StoredFile[]): string[] {
   return files.flatMap(({ path, contentType, data }) => {
     if (!contentType.startsWith("text/html")) return [];
-    const examples = rootAbsolutePaths(new TextDecoder().decode(data));
-    if (examples.length === 0) return [];
-    return `${path} uses root-absolute paths that will not load here (${examples.join(", ")}). Use relative paths, for a Vite app build with --base ./`;
+    const html = new TextDecoder().decode(data);
+    const warnings: string[] = [];
+    const examples = rootAbsolutePaths(html);
+    if (examples.length > 0) {
+      warnings.push(
+        `${path} uses root-absolute paths that will not load here (${examples.join(", ")}). Use relative paths, for a Vite app build with --base ./`,
+      );
+    }
+    if (POLICY.test(html)) {
+      warnings.push(
+        `${path} sets a Content-Security-Policy in a meta tag, which can block the comment tool. Remove that tag`,
+      );
+    }
+    return warnings;
   });
 }
 

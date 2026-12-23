@@ -58,7 +58,7 @@ flowchart TB
 4. Each file is stored under its SHA-256 hash. Content that is already there, from any artifact, isn't stored again.
 5. The version and its list of files are written in one transaction. Until then nobody sees any of it. If something fails, the content stored so far is removed.
 
-The answer has the link, and warnings for paths such as `/assets/app.js`, which can't work below `/c/GRANT/`.
+The answer has the link, and warnings for paths such as `/assets/app.js`, which can't work below `/c/GRANT/`, and for a `Content-Security-Policy` meta tag, which can block the widget.
 
 ## A page view
 

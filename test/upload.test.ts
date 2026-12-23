@@ -136,6 +136,8 @@ describe("tar archive", () => {
   test("unpacks a folder with content types", async () => {
     const types = {
       "index.html": "text/html; charset=utf-8",
+      "a/old.HTM": "text/html; charset=utf-8",
+      "a/subtitles.vtt": "text/vtt; charset=utf-8",
       "a/style.css": "text/css; charset=utf-8",
       "a/app.js": "text/javascript; charset=utf-8",
       "a/mod.mjs": "text/javascript; charset=utf-8",
@@ -576,6 +578,31 @@ describe("findWarnings", () => {
     expect(warnings).toHaveLength(2);
     expect(warnings[0]).toContain("(/a, /b, /c)");
     expect(warnings[1]).toContain("sub/page.html");
+  });
+
+  test.each([
+    `<meta http-equiv="Content-Security-Policy" content="default-src 'self'">`,
+    "<META content=\"default-src 'none'\"\n HTTP-EQUIV = content-security-policy>",
+  ])("warns about %s", (content) => {
+    expect(findWarnings([html(content, "sub/page.html")])).toEqual([
+      expect.stringMatching(/^sub\/page\.html .*Content-Security-Policy.*comment/),
+    ]);
+  });
+
+  test("no warning for other meta tags, and one for each problem of a file", () => {
+    const report = '<meta http-equiv="Content-Security-Policy-Report-Only" content="x">';
+    const text = '<meta charset="utf-8"><p>http-equiv="Content-Security-Policy"</p>';
+    expect(findWarnings([html(report + text)])).toEqual([]);
+    const policy = '<meta http-equiv="Content-Security-Policy" content="x">';
+    expect(findWarnings([html(`${policy}<a href="/x">`)])).toHaveLength(2);
+  });
+
+  test("looks for a policy in linear time", () => {
+    const start = performance.now();
+    for (const part of ["<meta ", "<meta http-equiv", "http-equiv= "]) {
+      findWarnings([html(`<meta ${part.repeat(200_000)}`)]);
+    }
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 
   test("ignores assignments to properties named src or href", () => {

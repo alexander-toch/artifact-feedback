@@ -80,6 +80,7 @@ An artifact is one HTML file, or a folder with `index.html` at its top. It runs 
 - **Routing:** use the hash, such as `#/settings`. A comment belongs to its file and hash route, so keep both the same in later versions.
 - **Anchors:** put `data-feedback-anchor="pricing"` with a unique key on every main section, and keep the keys when you rewrite the page. They hold the comment pins in place.
 - **Markup:** close every tag, comment and script. An unclosed one can keep the comment tool from loading.
+- **Policy:** leave out a `Content-Security-Policy` meta tag. It can block the comment tool.
 - **PDFs:** offer them as links. Embedded ones may stay blank.
 - **External files:** CDN scripts, fonts and images work, but their hosts see each visit, and such a script can read the page and its comments. Embed everything if the content must stay in-house.
 

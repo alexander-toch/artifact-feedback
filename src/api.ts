@@ -76,14 +76,27 @@ const smallBody = bodyLimit({
 // Cs: lone surrogates, which make the database query fail.
 const cleanTitle = (title: string) => title.replace(/[\p{Cc}\p{Cs}]/gu, "").trim();
 
-const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"' };
+const NAMED: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: "\u00a0",
+  ndash: "–",
+  mdash: "—",
+  hellip: "…",
+};
 
 const decodeEntities = (text: string) =>
-  text.replace(/&(?:(amp|lt|gt|quot)|#(\d+)|#x([\da-f]+));/gi, (entity, name, decimal, hex) => {
-    if (name) return NAMED[name.toLowerCase()];
-    const code = decimal ? Number(decimal) : Number.parseInt(hex, 16);
-    return code <= 0x10ffff ? String.fromCodePoint(code) : entity;
-  });
+  text.replace(
+    /&(?:(amp|lt|gt|quot|apos|nbsp|ndash|mdash|hellip)|#(\d+)|#x([\da-f]+));/gi,
+    (entity, name, decimal, hex) => {
+      if (name) return NAMED[name.toLowerCase()];
+      const code = decimal ? Number(decimal) : Number.parseInt(hex, 16);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+    },
+  );
 
 function htmlTitle(files: StoredFile[]): string {
   const index = files.find((file) => file.path === "index.html");
