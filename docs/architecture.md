@@ -74,7 +74,7 @@ While a page is visible, it asks once a minute for a newer version, and the widg
 
 ## A comment
 
-1. When a reviewer enters the text field and no name is known yet, the widget asks for one over the port. The review page shows the dialog and keeps the name in its `localStorage`, which the artifact can't read.
+1. When a reviewer enters the text field and no name is known yet, the widget asks for one over the port. The review page shows the dialog and keeps the name in its `localStorage`. The artifact can't read that, but its scripts can ask for the name the same way the widget does.
 2. The comment goes to `/api/siteping`. Our code checks the grant, the limits and the free disk space, and then hands over to SitePing.
 3. The server decides what a reviewer can't be trusted with: the version comes from the grant, replies are never marked as team, and SitePing's required email is a fixed placeholder.
 4. SitePing stores several signals about the marked element, among them the `data-feedback-anchor` key around it. With these it finds the element again in the next version. SitePing takes the smallest element, or the keyed section, that contains the whole rectangle, so `snap.ts` first cuts off what a loosely drawn one has past the edge of its section. Every reader's browser runs the CSS selector and the XPath, and a crafted one could freeze it for minutes. So the server keeps only the forms SitePing itself writes.

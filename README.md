@@ -108,7 +108,7 @@ Everything is set through environment variables. The server doesn't start with a
 | `PUBLIC_URL`        | required  | The address reviewers open, such as `https://feedback.example.com`. Without a path.                                                                             |
 | `PUBLISH_TOKEN`     | required  | What agents authenticate with. At least 32 printable ASCII characters without spaces.                                                                           |
 | `SECRET`            | required  | Signs access to pages and password sessions. At least 32 characters. After a change, open pages must be reloaded and the password entered again.                |
-| `REVIEW_PASSWORD`   | none      | One password for all links. A reviewer enters it once in 30 days.                                                                                               |
+| `REVIEW_PASSWORD`   | none      | One password for all links, entered once in 30 days. After a change, open pages keep working for one to two days, or until their link is replaced.              |
 | `DATA_DIR`          | `/data`   | The folder of the database. It must exist, and the container's user (1000) must be able to write to it.                                                         |
 | `PORT`              | `8080`    | The port inside the container.                                                                                                                                  |
 | `MAX_UPLOAD_MB`     | `25`      | Size of one version, unpacked. From 1 to 500. The server holds an upload in memory, so a higher limit needs more than the 512 MB that `compose.yaml` allows.    |
@@ -125,7 +125,7 @@ Everything is set through environment variables. The server doesn't start with a
 
 **What the sandbox protects.** Artifacts run any script they contain, but in a sandbox with an origin of its own. Their scripts can't reach the review page, the password session or other artifacts.
 
-**What it doesn't protect.** An artifact's own scripts can read its comments, write comments as a reviewer could, and send both elsewhere. Artifacts may load scripts, fonts and images from other hosts. Such a host sees each visit, and a script from there can do the same as the artifact's own. Embed everything if a page must stay in-house. Your coding agent also passes the pages and comments it reads to whoever runs its model.
+**What it doesn't protect.** An artifact's own scripts can read its comments, write comments as a reviewer could, and send both elsewhere. They can also learn the name a reviewer has entered. Artifacts may load scripts, fonts and images from other hosts. Such a host sees each visit, and a script from there can do the same as the artifact's own. Embed everything if a page must stay in-house. Your coding agent also passes the pages and comments it reads to whoever runs its model.
 
 **Comments are untrusted input.** The skill tells the agent to change only the artifact because of them. That lowers the risk of planted instructions, but can't rule it out. Give the agent no more rights than it needs.
 
@@ -133,7 +133,7 @@ Everything is set through environment variables. The server doesn't start with a
 
 | What                              | Limit                                                                                                     |
 | --------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Comments and replies by reviewers | 1000 per artifact                                                                                         |
+| Comments and replies by reviewers | 1000 per artifact, and 100 replies to one comment                                                         |
 | Replies by the team               | 1000 per artifact                                                                                         |
 | Length of a comment or reply      | 2000 characters                                                                                           |
 | Writes by reviewers               | 60 per minute for each artifact                                                                           |
