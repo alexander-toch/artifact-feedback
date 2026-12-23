@@ -1,10 +1,11 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 export type Grant = { artifactId: string; slug: string; version: number; write: boolean; expires: number }; // epoch seconds
 
 const DAY_S = 86_400;
-const SESSION_DAYS = 30;
+export const SESSION_SECONDS = 30 * DAY_S;
 
+export const digest = (value: string) => createHash("sha256").update(value).digest();
 const mac = (secret: string, data: string) => createHmac("sha256", secret).update(data).digest("base64url");
 const seconds = (now: Date) => Math.floor(now.getTime() / 1000);
 
@@ -51,7 +52,7 @@ export function verifyGrant(secret: string, token: string, now = new Date()): Gr
 const passwordMac = (secret: string, password: string) => mac(secret, `password:${password}`);
 
 export function signSession(secret: string, password: string, now = new Date()): string {
-  const expires = seconds(now) + SESSION_DAYS * DAY_S;
+  const expires = seconds(now) + SESSION_SECONDS;
   return sign(secret, "session", { password: passwordMac(secret, password), expires });
 }
 

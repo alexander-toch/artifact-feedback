@@ -1,4 +1,4 @@
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { finished, Readable } from "node:stream";
 import type { HttpBindings } from "@hono/node-server";
 import { isStoreNotFound } from "@siteping/adapter-prisma";
@@ -18,6 +18,7 @@ import {
 } from "./artifacts.ts";
 import { exclusive } from "./exclusive.ts";
 import { expiresAt } from "./expiry.ts";
+import { BODY_IDLE_MS, bindings, failWhenIdle, SMALL_BODY_BYTES } from "./http.ts";
 import {
   cleanName,
   MAX_COMMENT,
@@ -26,6 +27,7 @@ import {
   PLACEHOLDER_EMAIL,
   plainText,
 } from "./shared.ts";
+import { digest } from "./tokens.ts";
 import { findWarnings, packTar, parseUpload, UploadError } from "./upload.ts";
 
 type Published = { slug: string; url: string; version: number; warnings: string[] };
@@ -60,8 +62,6 @@ const POSITIVE = /^[1-9]\d*$/;
 // Up to seven digits, because the offset has to fit into 32 bits.
 const PAGE = /^[1-9]\d{0,6}$/;
 const MAX_DRAIN_BYTES = 256 * 1024 * 1024;
-const BODY_IDLE_MS = 30_000;
-const SMALL_BODY_BYTES = 64 * 1024;
 const PATCH_HELP = `Send a JSON object with title (1 to ${MAX_TITLE} characters) and/or expireAfterDays (0 to ${MAX_DAYS}, or null)`;
 const REPLY_HELP = `Send a JSON object with message (1 to ${MAX_COMMENT} characters) and optionally author (at most ${MAX_NAME} characters)`;
 const STATUSES: FeedbackStatus[] = ["open", "in_progress", "resolved", "wont_fix"];
@@ -71,8 +71,6 @@ const smallBody = bodyLimit({
   maxSize: SMALL_BODY_BYTES,
   onError: (c) => c.json({ error: "The body is larger than 64 KB" }, 413),
 });
-
-const digest = (value: string) => createHash("sha256").update(value).digest();
 
 // Cs: lone surrogates, which make the database query fail.
 const cleanTitle = (title: string) => title.replace(/[\p{Cc}\p{Cs}]/gu, "").trim();
@@ -97,29 +95,6 @@ function htmlTitle(files: StoredFile[]): string {
   if (end < 0) return "";
   const title = cleanTitle(decodeEntities(rest.slice(0, end)).replace(/\s+/g, " "));
   return Array.from(title).slice(0, MAX_TITLE).join("").trim();
-}
-
-// The clock runs only while a chunk is awaited, so a slow consumer does not count against the client.
-export function failWhenIdle(body: ReadableStream<Uint8Array>, idleMs: number): ReadableStream<Uint8Array> {
-  const reader = body.getReader();
-  let idle: NodeJS.Timeout | undefined;
-  return new ReadableStream<Uint8Array>(
-    {
-      async pull(controller) {
-        const message = `No data arrived for ${idleMs / 1000} seconds`;
-        idle = setTimeout(() => controller.error(new UploadError(408, message)), idleMs);
-        try {
-          const { done, value } = await reader.read();
-          if (done) controller.close();
-          else controller.enqueue(value);
-        } finally {
-          clearTimeout(idle);
-        }
-      },
-      cancel: () => clearTimeout(idle),
-    },
-    { highWaterMark: 0 },
-  );
 }
 
 function discard(incoming: HttpBindings["incoming"], idleMs: number): Promise<void> {
@@ -232,7 +207,7 @@ export function apiRoutes({ config, artifacts, comments, bodyIdleMs = BODY_IDLE_
   // Clients that send everything before they read get a broken pipe, not the answer, if the rest stays unread.
   const readRefusedBody: MiddlewareHandler = async (c, next) => {
     await next();
-    const incoming = (c.env as Partial<HttpBindings> | undefined)?.incoming;
+    const { incoming } = bindings(c);
     // After a 408 the client has stopped sending, so there is nothing to wait for.
     if (c.res.status < 400 || c.res.status === 408 || !incoming || incoming.readableEnded) return;
     const drain = () => discard(incoming, bodyIdleMs);

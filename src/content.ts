@@ -3,6 +3,7 @@ import { Readable } from "node:stream";
 import { type Context, Hono } from "hono";
 import type { AppDeps } from "./app.ts";
 import type { Artifacts, FileInfo } from "./artifacts.ts";
+import { matches } from "./http.ts";
 import { verifyGrant } from "./tokens.ts";
 
 // Never allow-same-origin: artifacts run arbitrary scripts.
@@ -33,9 +34,6 @@ function singleRange(header: string, size: number): [number, number] | null | un
   if (start >= size) return null;
   return [start, first && last ? Math.min(Number(last), size - 1) : size - 1];
 }
-
-export const matches = (ifNoneMatch: string, etag: string) =>
-  ifNoneMatch.split(",").some((tag) => [etag, "*"].includes(tag.trim().replace(/^W\//, "")));
 
 function stream(artifacts: Artifacts, file: FileInfo, start: number, end: number, tail: string) {
   async function* chunks() {

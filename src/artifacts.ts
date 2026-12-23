@@ -79,7 +79,7 @@ const FEEDBACK = {
 const FILE = { path: true, contentType: true, blob: true };
 
 // SQLite calls are synchronous, so a loop over them blocks every other request unless it yields.
-const yieldToOthers = () => setImmediate();
+export const yieldToOthers = () => setImmediate();
 
 const without = (keys: string[], found: string[]) => {
   const present = new Set(found);

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
@@ -8,12 +8,11 @@ import { type Artifacts, NotFound } from "./artifacts.ts";
 import { pickLocale, t } from "./i18n.ts";
 import { Limiter } from "./limiter.ts";
 import { accentColors, artifactPage, notFoundPage, passwordPage } from "./review-page.ts";
-import { signGrant, signSession, verifySession } from "./tokens.ts";
+import { digest, SESSION_SECONDS, signGrant, signSession, verifySession } from "./tokens.ts";
 
 type Env = { Variables: { nonce: string; artifact: Awaited<ReturnType<Artifacts["get"]>> } };
 
 const COOKIE = "af_session";
-const COOKIE_SECONDS = 30 * 86_400;
 const MAX_FORM_BYTES = 4 * 1024;
 const VERSION = /^[1-9]\d{0,8}$/;
 
@@ -30,8 +29,6 @@ const policy = (nonce: string) =>
     "frame-ancestors 'none'",
     "frame-src 'self' https: http: data: blob: mailto: tel: sms:",
   ].join("; ");
-
-const digest = (value: string) => createHash("sha256").update(value).digest();
 
 export function reviewRoutes({ config, artifacts }: AppDeps): Hono {
   const review = new Hono<Env>();
@@ -142,7 +139,7 @@ export function reviewRoutes({ config, artifacts }: AppDeps): Hono {
         }
         setCookie(c, COOKIE, signSession(secret, reviewPassword), {
           path: "/",
-          maxAge: COOKIE_SECONDS,
+          maxAge: SESSION_SECONDS,
           httpOnly: true,
           sameSite: "Lax",
           secure: config.publicUrl.startsWith("https:"),

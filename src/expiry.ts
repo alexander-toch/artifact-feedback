@@ -1,5 +1,4 @@
-import { setImmediate as yieldToOthers } from "node:timers/promises";
-import type { Artifacts } from "./artifacts.ts";
+import { type Artifacts, yieldToOthers } from "./artifacts.ts";
 
 export type Expirable = { expireAfterDays: number | null; lastActivityAt: Date };
 
@@ -28,7 +27,6 @@ export async function deleteExpired(
   const due = dueBy(defaultDays, now);
   const deleted: string[] = [];
   for (const { slug } of (await artifacts.list()).filter(due)) {
-    // SQLite calls are synchronous, so many deletions in a row would block every request.
     await yieldToOthers();
     if (signal?.aborted) break;
     try {

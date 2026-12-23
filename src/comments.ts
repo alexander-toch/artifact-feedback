@@ -1,14 +1,9 @@
 import { createHash } from "node:crypto";
-import type { ServerResponse } from "node:http";
-import type { Socket } from "node:net";
-import { finished } from "node:stream";
-import type { HttpBindings } from "@hono/node-server";
 import { createSitepingHandler } from "@siteping/server";
 import { type Context, Hono } from "hono";
-import { failWhenIdle } from "./api.ts";
 import type { AppDeps } from "./app.ts";
-import { matches } from "./content.ts";
 import { exclusive } from "./exclusive.ts";
+import { BODY_IDLE_MS, bindings, failWhenIdle, matches, SMALL_BODY_BYTES, whenSentOrClosed } from "./http.ts";
 import { Limiter } from "./limiter.ts";
 import {
   cleanName,
@@ -25,13 +20,11 @@ import { UploadError } from "./upload.ts";
 // Unfinished list responses, which are what a client that does not read keeps in memory.
 const MAX_LISTS_PER_ARTIFACT = 4;
 const MAX_LISTS = 6;
-const MAX_BODY_BYTES = 64 * 1024;
 // A path, not another host: no second slash or backslash, nothing a browser would drop before reading it.
 const PAGE_PATH = /^\/(?![/\\])\P{Cc}*$/u;
 // SitePing's own pattern.
 const CLIENT_ID = /^[a-zA-Z0-9_-]+$/;
 const WRITES_PER_MINUTE = 60;
-const BODY_IDLE_MS = 30_000;
 // Allowed for a write grant only; anything not named here is refused, the delete actions included.
 const WRITES = new Set(["create", "update", "createComment"]);
 
@@ -43,7 +36,7 @@ async function readBody(body: ReadableStream<Uint8Array>): Promise<Buffer | null
   let size = 0;
   for await (const chunk of body) {
     size += chunk.length;
-    if (size > MAX_BODY_BYTES) return null;
+    if (size > SMALL_BODY_BYTES) return null;
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
@@ -76,27 +69,6 @@ function problemWith({ url, message, body }: Record<string, unknown>): string | 
   }
 }
 
-// The socket too: before Node 24 a response queued behind another one never closes with the connection.
-export function whenSentOrClosed(socket: Socket, response: ServerResponse, done: () => void): void {
-  if (socket.destroyed) {
-    done();
-    return;
-  }
-  let ended = false;
-  const end = () => {
-    // off() does not stop a close that is already being emitted from calling this again.
-    if (ended) return;
-    ended = true;
-    socket.off("close", end);
-    socket.setMaxListeners(socket.getMaxListeners() - 1);
-    stop();
-    done();
-  };
-  const stop = finished(response, end);
-  socket.setMaxListeners(socket.getMaxListeners() + 1);
-  socket.once("close", end);
-}
-
 async function withTag(request: Request, response: Response): Promise<Response> {
   if (response.status !== 200) return response;
   const body = await response.arrayBuffer();
@@ -107,8 +79,6 @@ async function withTag(request: Request, response: Response): Promise<Response> 
   const unchanged = matches(request.headers.get("if-none-match") ?? "", etag);
   return new Response(unchanged ? null : body, { status: unchanged ? 304 : 200, headers });
 }
-
-const bindings = (c: Context) => (c.env ?? {}) as Partial<HttpBindings>;
 
 export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_IDLE_MS }: AppDeps): Hono {
   const writes = new Limiter(WRITES_PER_MINUTE, 60_000);
@@ -122,7 +92,7 @@ export function commentRoutes({ config, artifacts, comments, bodyIdleMs = BODY_I
   const handler = createSitepingHandler<Grant>({
     store: comments,
     allowedOrigins: ["null", config.publicUrl],
-    maxBodyBytes: MAX_BODY_BYTES,
+    maxBodyBytes: SMALL_BODY_BYTES,
     access: {
       authenticate: (request) => grants.get(request),
       authorize: ({ principal, action, projectName }) =>
