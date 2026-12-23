@@ -18,6 +18,7 @@ import {
   region,
   reply,
   send,
+  settle,
   test,
   thread,
   widget,
@@ -195,6 +196,34 @@ for (const [where, head] of [
     expect(await feedback(slug)).toMatchObject([{ message: "Keep me" }]);
   });
 }
+
+test("a comment corrected after its answer was lost is stored as a comment of its own", async ({
+  page,
+  noise,
+}) => {
+  noise.allow(/Failed to load resource: net::ERR_FAILED|CORS request did not succeed|access control checks/);
+  const { slug, url } = await publish(html("Lost", section("Text")));
+  await page.clock.install();
+  await open(page, url, { name: "Dana" });
+  await mark(page, region(page, "Text"));
+  await formText(page).fill("First wording");
+  await page.route("**/api/siteping", async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await form(page).getByRole("button", { name: "Send" }).click();
+  await expect(async () => {
+    await page.clock.runFor(500);
+    await expect(widget(page).getByText("Failed to send feedback")).toBeVisible({ timeout: 50 });
+  }).toPass({ intervals: [10] });
+  await page.unroute("**/api/siteping");
+  // Sent four times, stored once.
+  expect(await feedback(slug)).toMatchObject([{ message: "First wording" }]);
+
+  await formText(page).fill("Second wording");
+  await send(page);
+  expect((await feedback(slug)).map(({ message }) => message)).toEqual(["First wording", "Second wording"]);
+});
 
 test("a comment with a crafted place freezes nobody's page", async ({ page }) => {
   const rows = "<div><p>Row <b>with</b> <i>text</i></p></div>".repeat(300);

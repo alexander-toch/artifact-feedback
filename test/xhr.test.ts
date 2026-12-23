@@ -3,12 +3,14 @@ import { expired, fetch, request, shownLists } from "../src/client/xhr.ts";
 
 const API = "https://review.test/api/siteping";
 const sent: string[] = [];
+const bodies: (string | undefined)[] = [];
 let answer: { status: number; headers: Record<string, string> };
 // Set to stop every request at this state, as a slow connection does.
 let stuckAt: number | undefined;
 
 beforeEach(() => {
   sent.length = 0;
+  bodies.length = 0;
   answer = { status: 200, headers: { ETag: '"one"' } };
   stuckAt = undefined;
   shownLists.clear();
@@ -35,7 +37,8 @@ beforeEach(() => {
         sent.push(url);
       }
       setRequestHeader() {}
-      send() {
+      send(body?: string) {
+        bodies.push(body);
         if (stuckAt === undefined) return queueMicrotask(() => this.onload());
         this.readyState = stuckAt;
         setTimeout(() => this.ontimeout(), this.timeout);
@@ -56,6 +59,34 @@ test("every list is asked for in pages of 100, whatever page size SitePing has",
 test("a comment is sent to the address as it is", async () => {
   await fetch(API, { method: "POST", body: "{}" });
   expect(sent).toEqual([API]);
+});
+
+test("a corrected comment gets an id of its own, and a repeated one keeps its id", async () => {
+  const post = async (clientId: string, message: string, type = "bug") => {
+    await fetch(API, { method: "POST", body: JSON.stringify({ clientId, type, message }) });
+    return JSON.parse(bodies.at(-1) ?? "") as { clientId: string; type: string; message: string };
+  };
+  const ids = [];
+  for (const message of ["First", "First", "Second", "Second", "Third"]) {
+    const comment = await post("form-1", message);
+    expect(comment).toEqual({ clientId: expect.any(String), type: "bug", message });
+    ids.push(comment.clientId);
+  }
+  const [first, again, second, secondAgain, third] = ids;
+  expect([first, again]).toEqual(["form-1", "form-1"]);
+  expect(secondAgain).toBe(second);
+  expect(new Set([first, second, third]).size).toBe(3);
+  for (const id of ids) expect(id).toMatch(/^[a-zA-Z0-9_-]+$/);
+
+  expect((await post("form-2", "Second")).clientId).toBe("form-2");
+});
+
+test("a reply is sent as it is, because SitePing gives an edited one a new id", async () => {
+  for (const text of ["One", "Two"]) {
+    const body = JSON.stringify({ feedbackId: "f", clientId: "reply", body: text });
+    await fetch(API, { method: "POST", body });
+    expect(bodies.at(-1)).toBe(body);
+  }
 });
 
 test("the last two lists are kept for comparison, but no further pages of one", async () => {

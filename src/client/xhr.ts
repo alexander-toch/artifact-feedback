@@ -49,9 +49,24 @@ export function request(
   });
 }
 
+let lastSent = { clientId: "", message: "", edits: 0 };
+
+// SitePing's form keeps its id when a send fails, and the server takes a known id for a repeat of the
+// comment it already has. An edited reply gets a new id from SitePing itself.
+function withOwnId(body: string): string {
+  const comment = JSON.parse(body) as { clientId?: string; message?: string };
+  const { clientId, message } = comment;
+  if (clientId === undefined || message === undefined) return body;
+  const edits = clientId === lastSent.clientId ? lastSent.edits + Number(message !== lastSent.message) : 0;
+  lastSent = { clientId, message, edits };
+  return edits === 0 ? body : JSON.stringify({ ...comment, clientId: `${clientId}-${edits}` });
+}
+
 // The build puts this in place of fetch in SitePing: artifacts often replace window.fetch with sample data.
 export async function fetch(url: string, init: Init = {}): Promise<Response> {
-  if ((init.method ?? "GET") !== "GET") return request(url, init);
+  const { method = "GET", body } = init;
+  if (method !== "GET")
+    return request(url, method === "POST" && body ? { ...init, body: withOwnId(body) } : init);
   const address = new URL(url);
   address.searchParams.set("limit", PAGE_SIZE);
   const { href } = address;
